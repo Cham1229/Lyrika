@@ -46,6 +46,11 @@ struct AppleMusicSettingsView: View {
             Section("实时活动") {
                 LiveActivityPermissionRow(enabled: source.activitiesEnabled)
             }
+            Section("歌词来源") {
+                NavigationLink("自定义 HTTPS 歌词源") {
+                    CustomHTTPProviderSettingsView()
+                }
+            }
         }
         .navigationTitle("设置")
     }

@@ -167,6 +167,9 @@ private struct ResolveCandidate: Decodable {
         case .lrc: return LRCParser.parse(content)
         case .ttml: return try? TTMLParser.parse(Data(content.utf8))
         case .yrc: return Lyrics(format: .yrc, lines: YRCParser.parse(content))
+        case .qrc:
+            guard let original = QRCParser.lyricContent(in: content) else { return nil }
+            return Lyrics(format: .qrc, lines: QRCParser.parse(original))
         case .plain:
             let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
             let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -174,7 +177,7 @@ private struct ResolveCandidate: Decodable {
                     LyricsLine(index: index, startTime: 0, text: String(line))
                 }
             return Lyrics(format: .plain, lines: lines)
-        case .none, .lrcx, .qrc, .krc: return nil
+        case .none, .lrcx, .krc: return nil
         }
     }
 

@@ -23,7 +23,7 @@ struct LyrikaApp: App {
         configRefresher = repository.map { ConfigRefresher(repository: $0) }
         let engine = repository.map { repository in
             LyricsSearchEngine(
-                providers: [AMLLLyricsProvider(), NetEaseLyricsProvider(), LRCLIBProvider()],
+                providers: [AMLLLyricsProvider(), NetEaseLyricsProvider(), QQMusicLyricsProvider(), LRCLIBProvider()],
                 repository: repository,
                 circuitSkipped: { provider in
                     playbackLogger.info("event=provider_circuit_skipped provider=\(provider.rawValue, privacy: .public)")
@@ -32,7 +32,10 @@ struct LyrikaApp: App {
         }
         let coordinator = PlaybackCoordinator(lookup: { track, started in
             guard let engine else { return .failed }
-            return await engine.lookup(track, onlineRequestStarted: started)
+            return await engine.lookup(
+                track, customHTTPProvider: CustomHTTPSettingsStore.configuredProvider(),
+                onlineRequestStarted: started
+            )
         }, log: { event in
             playbackLogger.info(
                 "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"

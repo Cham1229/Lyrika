@@ -106,6 +106,28 @@ final class CustomHTTPProviderTests: XCTestCase {
         XCTAssertTrue(lyrics.metadata.hasWordByWord)
     }
 
+    func testQRCUsesTheSharedWordTimedParser() async throws {
+        let provider = try CustomHTTPProvider(endpoint: "https://lyrics.example") { request in
+            try Self.reply(request, body: #"""
+              {"protocolVersion":1,"candidates":[{
+                "token":"qrc","title":"Song","artist":"Artist",
+                "format":"qrc","content":"[1000,1200]First (1000,500)line(1500,700)",
+                "translationFormat":"lrc","translationContent":"[00:01.00]Translated"
+              }]}
+              """#)
+        }
+        let engine = LyricsSearchEngine(
+            providers: [provider], repository: try ConfigRepository(appVersion: "0.1.0")
+        )
+        guard case let .timeline(lyrics) = await engine.lookup(Self.track) else {
+            return XCTFail("Expected word-timed QRC lyrics")
+        }
+        let line = try XCTUnwrap(lyrics.currentLine(at: 1.6))
+        XCTAssertEqual(lyrics.format, .qrc)
+        XCTAssertEqual(line.activeInlineSegment(at: 1.6)?.charStart, 6)
+        XCTAssertEqual(line.translations["default"], "Translated")
+    }
+
     func testPlainLyricsStayReadableWithoutAPlaybackTimeline() async throws {
         let provider = try CustomHTTPProvider(endpoint: "https://lyrics.example") { request in
             try Self.reply(request, body: #"""
