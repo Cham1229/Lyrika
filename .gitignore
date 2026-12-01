@@ -1,4 +1,7 @@
 # Xcode & Swift
+/Lyrika.xcodeproj/
+/Targets/LyrikaApp/Info.plist
+/Targets/LyrikaWidgetExtension/Info.plist
 xcuserdata/
 *.xcuserstate
 *.xcscmblueprint

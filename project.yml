@@ -1,0 +1,67 @@
+name: Lyrika
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+packages:
+  LyricsEngineKit:
+    path: Packages/LyricsEngineKit
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+
+targets:
+  Lyrika:
+    type: application
+    platform: iOS
+    sources:
+      - Targets/LyrikaApp/Sources
+      - path: Targets/LyrikaApp/Resources
+        buildPhase: resources
+    info:
+      path: Targets/LyrikaApp/Info.plist
+      properties:
+        CFBundleDisplayName: Lyrika
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        SKIP_INSTALL: "NO"
+    dependencies:
+      - package: LyricsEngineKit
+      - target: LyrikaWidgetExtension
+        embed: true
+
+  LyrikaWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Targets/LyrikaWidgetExtension/Sources
+      - path: Targets/LyrikaWidgetExtension/Resources
+        buildPhase: resources
+    info:
+      path: Targets/LyrikaWidgetExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Lyrika Widget
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app.widget
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
+
+schemes:
+  Lyrika:
+    build:
+      targets:
+        Lyrika: all
+    archive:
+      config: Release

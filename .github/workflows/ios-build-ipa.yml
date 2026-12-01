@@ -1,0 +1,57 @@
+name: Build unsigned iOS IPA
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+      - name: Archive app and widget for iOS devices
+        run: |
+          xcodebuild archive \
+            -project Lyrika.xcodeproj \
+            -scheme Lyrika \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Lyrika.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Verify and package the unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/Lyrika.xcarchive/Products/Applications/Lyrika.app"
+          widget="$app/PlugIns/LyrikaWidgetExtension.appex"
+          for bundle in "$app" "$widget"; do
+            plist="$bundle/Info.plist"
+            plutil -lint "$plist" "$bundle/PrivacyInfo.xcprivacy"
+            executable=$(plutil -extract CFBundleExecutable raw "$plist")
+            test -x "$bundle/$executable"
+            test ! -e "$bundle/_CodeSignature"
+            test ! -e "$bundle/embedded.mobileprovision"
+          done
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
+          app_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          widget_id=$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")
+          test "$widget_id" = "$app_id.widget"
+          test -f "$app/OfflineDemo.lrc"
+
+          staging=$(mktemp -d "$RUNNER_TEMP/lyrika-ipa.XXXXXX")
+          mkdir "$staging/Payload"
+          ditto "$app" "$staging/Payload/Lyrika.app"
+          ditto -c -k --norsrc --keepParent "$staging/Payload" "$RUNNER_TEMP/Lyrika-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Lyrika-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Lyrika-unsigned
+          path: ${{ runner.temp }}/Lyrika-unsigned.ipa
+          if-no-files-found: error
