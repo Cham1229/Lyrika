@@ -57,6 +57,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app.widget
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
+    dependencies:
+      - package: LyricsEngineKit
 
 schemes:
   Lyrika:
