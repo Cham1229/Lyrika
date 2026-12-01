@@ -56,6 +56,11 @@ jobs:
           widget_id=$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")
           test "$widget_id" = "$app_id.widget"
           test -f "$app/OfflineDemo.lrc"
+          config="Packages/LyricsEngineKit/Sources/LyricsEngineKit/Resources/lyrics-config.v1.json"
+          app_config=$(find "$app" -path "$app/PlugIns" -prune -o -type f -name 'lyrics-config.v1.json' -print)
+          widget_config=$(find "$widget" -type f -name 'lyrics-config.v1.json' -print)
+          cmp "$config" "$app_config"
+          cmp "$config" "$widget_config"
 
           staging=$(mktemp -d "$RUNNER_TEMP/lyrika-ipa.XXXXXX")
           mkdir "$staging/Payload"
