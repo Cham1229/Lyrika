@@ -32,6 +32,8 @@ targets:
         CFBundleDisplayName: Lyrika
         LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
         ITSAppUsesNonExemptEncryption: false
+        NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
     entitlements:
       path: Targets/LyrikaApp/Lyrika.entitlements
@@ -46,7 +48,7 @@ targets:
     dependencies:
       - package: LyricsEngineKit
       - package: LyrikaPlatformKit
-        products: [LyrikaPlatformKit, LyrikaSnapshotWriter]
+        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSnapshotWriter]
       - target: LyrikaWidgetExtension
         embed: true
 

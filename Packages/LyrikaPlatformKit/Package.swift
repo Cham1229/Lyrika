@@ -6,11 +6,13 @@ let package = Package(
     platforms: [.iOS(.v17)],
     products: [
         .library(name: "LyrikaPlatformKit", targets: ["LyrikaPlatformKit"]),
+        .library(name: "LyrikaAppleMusic", targets: ["LyrikaAppleMusic"]),
         .library(name: "LyrikaSnapshotWriter", targets: ["LyrikaSnapshotWriter"])
     ],
     dependencies: [.package(path: "../LyricsEngineKit")],
     targets: [
         .target(name: "LyrikaPlatformKit", dependencies: ["LyricsEngineKit"]),
+        .target(name: "LyrikaAppleMusic", dependencies: ["LyricsEngineKit"]),
         .target(name: "LyrikaSnapshotWriter", dependencies: ["LyrikaPlatformKit", "LyricsEngineKit"]),
         .testTarget(
             name: "LyrikaPlatformKitTests",

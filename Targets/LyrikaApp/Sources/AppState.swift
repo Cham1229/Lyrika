@@ -1,17 +1,20 @@
 import Foundation
 import Observation
 import LyricsEngineKit
+import LyrikaAppleMusic
 
 @MainActor
 @Observable
 final class AppState {
     private let coordinator: PlaybackCoordinator
     private let snapshotPublication: PlaybackSnapshotPublication
+    let appleMusic: AppleMusicPlayback
     private(set) var playback = PlaybackProjection()
 
     init(coordinator: PlaybackCoordinator) {
         self.coordinator = coordinator
         snapshotPublication = PlaybackSnapshotPublication(coordinator: coordinator)
+        appleMusic = AppleMusicPlayback(coordinator: coordinator)
     }
 
     func observePlayback() async {

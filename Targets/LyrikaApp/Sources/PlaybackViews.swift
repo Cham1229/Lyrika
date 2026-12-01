@@ -1,27 +1,51 @@
 import SwiftUI
 import LyricsEngineKit
+import MusicKit
 
 @MainActor
 struct PlaybackHomeView: View {
     let state: AppState
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("lyrika.v1.skippedAppleMusicOnboarding") private var skippedAppleMusicOnboarding = false
     @State private var showsFullscreen = false
     @State private var showsOfflinePreview = false
+
+    private var showsOnboarding: Bool {
+        state.appleMusic.authorization == .notDetermined && !skippedAppleMusicOnboarding
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("当前播放") {
-                    PlaybackTrackHeading(projection: state.playback)
-                }
-
-                Button("全屏歌词", systemImage: "arrow.up.left.and.arrow.down.right") {
-                    showsFullscreen = true
-                }
-                Button("离线歌词预览", systemImage: "music.note") {
-                    showsOfflinePreview = true
+                if showsOnboarding {
+                    Section("连接音乐") {
+                        AppleMusicAccessRow(source: state.appleMusic)
+                        Button("暂时跳过") { skippedAppleMusicOnboarding = true }
+                    }
+                    Section("实时活动") {
+                        LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
+                    }
+                } else {
+                    homeSections
                 }
             }
-            .navigationTitle("Lyrika")
+            .navigationTitle(showsOnboarding ? "连接音乐" : "Lyrika")
+            .toolbar {
+                NavigationLink {
+                    AppleMusicSettingsView(source: state.appleMusic)
+                } label: {
+                    Label("设置", systemImage: "gearshape")
+                }
+            }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { state.appleMusic.refreshPermissions() }
+        }
+        .task(id: state.appleMusic.isAuthorized) { await state.appleMusic.observe() }
+        .task(id: scenePhase == .active && state.appleMusic.isAuthorized) {
+            if scenePhase == .active && state.appleMusic.isAuthorized {
+                await state.appleMusic.sampleForegroundProgress()
+            }
         }
         .fullScreenCover(isPresented: $showsFullscreen) {
             FullscreenPlaybackView(state: state)
@@ -34,22 +58,82 @@ struct PlaybackHomeView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private var homeSections: some View {
+        if !state.appleMusic.isAuthorized {
+            Section("Apple Music") {
+                AppleMusicAccessRow(source: state.appleMusic)
+            }
+        }
+        if !state.appleMusic.activitiesEnabled {
+            NavigationLink("实时活动未开启") {
+                AppleMusicSettingsView(source: state.appleMusic)
+            }
+        }
+        Section("当前播放") {
+            PlaybackTrackHeading(state: state)
+            PlaybackControlRow(state: state)
+        }
+        Button("全屏歌词", systemImage: "arrow.up.left.and.arrow.down.right") {
+            showsFullscreen = true
+        }
+        Button("离线歌词预览", systemImage: "music.note") {
+            showsOfflinePreview = true
+        }
+    }
 }
 
-private struct PlaybackTrackHeading: View {
-    let projection: PlaybackProjection
+@MainActor
+private struct PlaybackControlRow: View {
+    let state: AppState
 
     var body: some View {
-        switch projection.phase {
-        case .coldSyncing:
-            ProgressView("正在同步播放状态")
-        case .idle:
-            Text("未在播放")
-        case .active:
-            if let track = projection.track {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title).font(.headline)
-                    Text(track.artist).foregroundStyle(.secondary)
+        if let playback = state.playback.playback, let track = state.playback.track,
+           state.appleMusic.isCurrent(track), let round = state.playback.round {
+            AppleMusicControls(source: state.appleMusic, playback: playback, track: track)
+                .id(round)
+        }
+    }
+}
+
+@MainActor
+private struct PlaybackTrackHeading: View {
+    let state: AppState
+    var showsRating = false
+
+    var body: some View {
+        if state.appleMusic.isAuthorized {
+            heading
+        } else {
+            Text("Apple Music 未连接").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        let projection = state.playback
+        if state.appleMusic.waitingForEntry {
+            Text("等待 Apple Music 同步").foregroundStyle(.secondary)
+        } else {
+            switch projection.phase {
+            case .coldSyncing:
+                ProgressView("正在同步播放状态")
+            case .idle:
+                Text("未在播放")
+            case .active:
+                if let track = projection.track {
+                    HStack(spacing: 12) {
+                        PlaybackArtwork(url: track.artworkURL, localImage: state.appleMusic.localArtwork(for: track))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(track.title).font(.headline)
+                            Text(track.artist).foregroundStyle(.secondary)
+                        }
+                        if showsRating, state.appleMusic.isCurrent(track), let round = projection.round {
+                            Spacer()
+                            AppleMusicRatingButton(source: state.appleMusic, track: track).id(round)
+                        }
+                    }
                 }
             }
         }
@@ -65,10 +149,11 @@ private struct FullscreenPlaybackView: View {
         NavigationStack {
             let projection = state.playback
             VStack(alignment: .leading, spacing: 24) {
-                PlaybackTrackHeading(projection: projection)
-                if projection.phase == .active {
+                PlaybackTrackHeading(state: state, showsRating: true)
+                if state.appleMusic.isAuthorized, !state.appleMusic.waitingForEntry, projection.phase == .active {
                     lyricContent(for: projection)
                 }
+                PlaybackControlRow(state: state)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(24)
