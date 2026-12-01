@@ -1,17 +1,24 @@
 import SwiftUI
 import LyricsEngineKit
+import OSLog
+
+private let playbackLogger = Logger(subsystem: "com.lyrika.app", category: "playback")
 
 @main
+@MainActor
 struct LyrikaApp: App {
-    private let track = OfflineTrack.load()
+    @State private var state = AppState(
+        coordinator: PlaybackCoordinator(log: { event in
+            playbackLogger.info(
+                "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
+            )
+        })
+    )
 
     var body: some Scene {
         WindowGroup {
-            if let track {
-                OfflineLyricsView(track: track)
-            } else {
-                ContentUnavailableView("离线歌词加载失败", systemImage: "music.note")
-            }
+            PlaybackHomeView(state: state)
+                .task { await state.observePlayback() }
         }
     }
 }
