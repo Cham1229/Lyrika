@@ -54,6 +54,43 @@ public struct LRCLIBProvider: LyricsProviderProtocol {
         }
     }
 
+    public func searchForSelection(
+        query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> [LyricsCandidate] {
+        guard let settings = config.providers.first(where: { $0.id == id.rawValue }), settings.enabled else { return [] }
+        let (data, response) = try await request(path: "/api/search", query: [
+            URLQueryItem(name: "track_name", value: query.title),
+            URLQueryItem(name: "artist_name", value: query.artist.isEmpty ? nil : query.artist)
+        ], timeout: timeout)
+        guard response.statusCode == 200 else { return [] }
+        let filter = LyricsLineFilter(policy: config.filter)
+        return try JSONDecoder().decode([Record].self, from: data).compactMap { record in
+            guard let title = record.title, let token = record.id else { return nil }
+            switch record.result(allowPlain: true, filter: filter, score: 0, remoteURL: response.url) {
+            case let .synced(lyrics), let .plain(lyrics):
+                return LyricsCandidate(provider: id, serviceToken: String(token), title: title,
+                                       artist: record.artistName ?? "", duration: record.duration, inlineLyrics: lyrics)
+            case .instrumental, .noMatch:
+                return nil
+            }
+        }
+    }
+
+    public func fetchLyrics(
+        token: String, query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> Lyrics {
+        guard let id = Int(token), id > 0 else { throw LyricsProviderError.notFound }
+        let (data, response) = try await request(path: "/api/get/\(id)", query: [], timeout: timeout)
+        guard response.statusCode == 200 else { throw LyricsProviderError.notFound }
+        let record = try JSONDecoder().decode(Record.self, from: data)
+        switch record.result(allowPlain: true, filter: LyricsLineFilter(policy: config.filter), score: 0,
+                             remoteURL: response.url) {
+        case let .synced(lyrics), let .plain(lyrics): return lyrics
+        case .instrumental: throw LyricsProviderError.instrumental
+        case .noMatch: throw LyricsProviderError.notFound
+        }
+    }
+
     public func lookup(
         title: String,
         artist: String,

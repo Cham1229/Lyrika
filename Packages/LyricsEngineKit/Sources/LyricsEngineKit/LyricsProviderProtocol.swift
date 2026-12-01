@@ -43,6 +43,11 @@ public protocol LyricsProviderProtocol: Sendable {
         query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
     ) async throws -> [LyricsCandidate]
 
+    /// Explicit search can expose versions that a provider's automatic lookup would skip.
+    func searchForSelection(
+        query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> [LyricsCandidate]
+
     /// Required for candidates that carry only a service token.
     func fetchLyrics(
         token: String, query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
@@ -55,6 +60,12 @@ public protocol LyricsProviderProtocol: Sendable {
 }
 
 public extension LyricsProviderProtocol {
+    func searchForSelection(
+        query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> [LyricsCandidate] {
+        try await search(query: query, config: config, timeout: timeout)
+    }
+
     func fetchLyrics(
         token: String, query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
     ) async throws -> Lyrics {

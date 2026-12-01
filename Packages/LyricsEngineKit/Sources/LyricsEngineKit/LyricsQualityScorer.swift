@@ -24,11 +24,15 @@ struct LyricsQualityScorer {
         self.policy = policy
     }
 
-    func match(_ candidate: LyricsCandidate) -> Double? {
-        match(title: candidate.title, artist: candidate.artist, duration: candidate.duration)
+    func match(_ candidate: LyricsCandidate, enforceThresholds: Bool = true) -> Double? {
+        match(title: candidate.title, artist: candidate.artist, duration: candidate.duration,
+              enforceThresholds: enforceThresholds)
     }
 
-    func match(title candidateTitle: String, artist candidateArtist: String, duration: TimeInterval?) -> Double? {
+    func match(
+        title candidateTitle: String, artist candidateArtist: String, duration: TimeInterval?,
+        enforceThresholds: Bool = true
+    ) -> Double? {
         let title = Self.title(candidateTitle, fuzzy: fuzzyMatch)
         let referenceTitles = titles.map { Self.title($0, fuzzy: fuzzyMatch) }
         let titleScore = referenceTitles
@@ -52,7 +56,8 @@ struct LyricsQualityScorer {
         let match = 0.50 * titleScore + 0.30 * artistScore + 0.20 * durationScore
         let minimumTitle = fuzzyMatch ? policy.fuzzyMinTitleScore : policy.strictMinTitleScore
         let minimumMatch = fuzzyMatch ? policy.fuzzyMinScore : policy.strictMinScore
-        guard titleScore > 0, titleScore >= minimumTitle, match >= minimumMatch else { return nil }
+        guard !enforceThresholds || (titleScore > 0 && titleScore >= minimumTitle && match >= minimumMatch)
+        else { return nil }
         return match
     }
 
@@ -117,20 +122,22 @@ struct LyricsQualityScorer {
 
 extension LyricsSearchQuery {
     static func variants(
-        for track: MusicTrack, aliases: [String: LyricsRemoteConfig.SingerAlias], fuzzyMatch: Bool
+        for track: MusicTrack, aliases: [String: LyricsRemoteConfig.SingerAlias], fuzzyMatch: Bool,
+        title searchTitle: String? = nil, artist searchArtist: String? = nil
     ) -> [Self] {
         let normalize = LyricsQualityScorer.normalized
-        let original = Self(track: track, title: track.title, artist: track.artist, fuzzyMatch: fuzzyMatch)
-        let artist = normalize(track.artist)
-        let title = normalize(track.title)
+        let original = Self(track: track, title: searchTitle ?? track.title, artist: searchArtist ?? track.artist,
+                            fuzzyMatch: fuzzyMatch)
+        let artist = normalize(original.artist)
+        let title = normalize(original.title)
         var variants = [original]
         for (name, alias) in aliases.sorted(by: { $0.key < $1.key }) {
             let translations = alias.tracks.sorted(by: { $0.key < $1.key })
             if artist == normalize(name) {
-                let translated = translations.first { normalize($0.key) == title }?.value ?? track.title
+                let translated = translations.first { normalize($0.key) == title }?.value ?? original.title
                 variants.append(Self(track: track, title: translated, artist: alias.canonicalArtist, fuzzyMatch: fuzzyMatch))
             } else if artist == normalize(alias.canonicalArtist) {
-                let translated = translations.first { normalize($0.value) == title }?.key ?? track.title
+                let translated = translations.first { normalize($0.value) == title }?.key ?? original.title
                 variants.append(Self(track: track, title: translated, artist: name, fuzzyMatch: fuzzyMatch))
             }
         }

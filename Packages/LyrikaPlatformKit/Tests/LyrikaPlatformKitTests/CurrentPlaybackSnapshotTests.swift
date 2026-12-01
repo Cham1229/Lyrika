@@ -29,7 +29,7 @@ final class CurrentPlaybackSnapshotTests: XCTestCase {
         let firstProjection = try XCTUnwrap(loading)
         let round = try XCTUnwrap(firstProjection.round)
         _ = try await writer.publish(firstProjection)
-        await coordinator.applyLyrics(.timeline(LRCParser.parse("[00:04.00]Current lyric")), for: round)
+        await coordinator.applyLyrics(.timeline(LRCParser.parse("[00:04.00]Current lyric\n[00:06.50]Next lyric")), for: round)
         let ready = await projections.next()
         _ = try await writer.publish(XCTUnwrap(ready))
         let artwork = Data([0xff, 0xd8, 0xff, 0xd9])
@@ -40,6 +40,11 @@ final class CurrentPlaybackSnapshotTests: XCTestCase {
         XCTAssertEqual(result.track?.title, "Song A")
         XCTAssertEqual(result.currentLine(at: now)?.text, "Current lyric")
         XCTAssertEqual(result.artworkJPEG, artwork)
+
+        try await coordinator.adjustTrackOffset(by: 0.5, for: round)
+        let adjusted = await coordinator.projection
+        try await writer.publish(adjusted)
+        XCTAssertEqual(try reader.read()?.currentLine(at: now)?.text, "Next lyric")
     }
 
     func testConcurrentReadNeverPairsOldArtworkOrLyricsWithNewTrack() async throws {

@@ -67,6 +67,9 @@ public struct PlaybackProjection: Equatable, Sendable {
     public fileprivate(set) var playback: PlaybackState?
     public fileprivate(set) var round: PlaybackRound?
     public fileprivate(set) var lyrics: LyricPresentation = .loading
+    public fileprivate(set) var trackOffsetSeconds: TimeInterval = 0
+    public fileprivate(set) var isMarkedInstrumental = false
+    public fileprivate(set) var fuzzyMatch = false
     public fileprivate(set) var generation: UInt64 = 0
     public fileprivate(set) var revision: UInt64 = 0
 
@@ -74,9 +77,21 @@ public struct PlaybackProjection: Equatable, Sendable {
 
     public func currentLine(at date: Date) -> LyricsLine? {
         guard case let .timeline(timeline) = lyrics,
-              let position = playback?.extrapolatedPosition(at: date) else { return nil }
+              let position = effectiveLyricPosition(at: date) else { return nil }
         return timeline.currentLine(at: position)
     }
+
+    public func effectiveLyricPosition(at date: Date) -> TimeInterval? {
+        guard let position = playback?.extrapolatedPosition(at: date) else { return nil }
+        if case let .timeline(timeline) = lyrics {
+            return timeline.effectivePosition(position, trackOffsetSeconds: trackOffsetSeconds)
+        }
+        return position + trackOffsetSeconds
+    }
+}
+
+public enum ManualLyricsError: Error, Equatable, Sendable {
+    case trackChanged, unavailable, invalidLyrics, markedInstrumental
 }
 
 public actor PlaybackCoordinator {
@@ -93,19 +108,37 @@ public actor PlaybackCoordinator {
     private var lastObservationAt: Date?
     private var sourceTask: Task<Void, Never>?
     private var lookupTask: Task<Void, Never>?
+    private var lookupID: UUID?
+    private var pendingChoiceID: UUID?
+    private var autoCacheRevision: UInt64 = 0
     private var didStartOnlineLookup = false
     private var didRenderFullscreen = false
+    private var trackOverride = UserTrackOverride(trackKey: nil)
+    private var fuzzyMatch: Bool
+    private var storage: LyricsPlaybackStorage?
+    private let searchEngine: LyricsSearchEngine?
+    private let customHTTPProvider: @Sendable () -> CustomHTTPProvider?
+    private let persistFuzzyMatch: @Sendable (Bool) -> Void
     private let lookup: LyricsLookup?
     private let now: @Sendable () -> Date
     private let log: @Sendable (PlaybackTimingEvent) -> Void
 
     public init(
         source: PlaybackSource = .appleMusic, lookup: LyricsLookup? = nil,
+        lyricsDirectory: URL? = nil, fuzzyMatch: Bool = false, searchEngine: LyricsSearchEngine? = nil,
+        customHTTPProvider: @escaping @Sendable () -> CustomHTTPProvider? = { nil },
+        persistFuzzyMatch: @escaping @Sendable (Bool) -> Void = { _ in },
         now: @escaping @Sendable () -> Date = { Date() },
         log: @escaping @Sendable (PlaybackTimingEvent) -> Void = { _ in }
     ) {
         connection = PlaybackConnection(source: source, transportGeneration: 0)
         self.lookup = lookup
+        self.fuzzyMatch = fuzzyMatch
+        projection.fuzzyMatch = fuzzyMatch
+        storage = lyricsDirectory.map { LyricsPlaybackStorage(directory: $0) }
+        self.searchEngine = searchEngine
+        self.customHTTPProvider = customHTTPProvider
+        self.persistFuzzyMatch = persistFuzzyMatch
         self.now = now
         self.log = log
     }
@@ -142,6 +175,7 @@ public actor PlaybackCoordinator {
         sourceTask?.cancel()
         sourceTask = nil
         lastObservationAt = nil
+        trackOverride = UserTrackOverride(trackKey: nil)
         projection = PlaybackProjection()
         publish()
         if let observe {
@@ -175,6 +209,9 @@ public actor PlaybackCoordinator {
                 break
             }
             let sample = playback.constrained(to: track.duration)
+            projection.phase = .active
+            let changedTrack = projection.track != track
+            projection.track = track
             if projection.round?.trackKey != track.dedupKey {
                 playbackGeneration += 1
                 let round = PlaybackRound(
@@ -184,18 +221,150 @@ public actor PlaybackCoordinator {
                 clearLyrics(withdrawal: projection.round == nil ? nil : round)
                 projection.round = round
                 projection.playback = sample
-                startLookup(for: track, round: round)
-            } else if projection.playback?.approximateEqual(to: sample) != true || projection.track != track {
+                trackOverride = (try? track.stableKey.flatMap { try storage?.trackOverride(for: $0) })
+                    ?? UserTrackOverride(trackKey: track.stableKey)
+                reloadLyrics(for: track, round: round)
+            } else if projection.playback?.approximateEqual(to: sample) != true || changedTrack {
                 projection.playback = sample
             }
-            projection.phase = .active
-            projection.track = track
         }
         publish()
     }
 
     public func applyLyrics(_ result: LyricPresentation, for round: PlaybackRound) {
-        guard projection.round == round, projection.lyrics == .loading else { return }
+        guard projection.round == round, projection.lyrics == .loading,
+              !trackOverride.isPureMusic, trackOverride.manualSelection == nil else { return }
+        presentLyrics(result, for: round)
+        publish()
+    }
+
+    public func selectManualLyrics(
+        _ lyrics: Lyrics, provider: LyricProviderID, serviceToken: String, for round: PlaybackRound
+    ) throws {
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard !trackOverride.isPureMusic else { throw ManualLyricsError.markedInstrumental }
+        guard lyrics.hasVisibleText, !serviceToken.isEmpty else { throw ManualLyricsError.invalidLyrics }
+        try updateTrackOverride(for: round) {
+            $0.manualSelection = ManualLyricSelection(
+                provider: provider, serviceToken: serviceToken, cachedLyricsSnapshot: lyrics, selectedAt: now()
+            )
+            $0.localFileName = nil
+        }
+        pendingChoiceID = nil
+        clearLyrics(withdrawal: nil)
+        presentLyrics(lyrics.presentation, for: round)
+        publish()
+    }
+
+    public func searchManualLyrics(title: String, artist: String, for round: PlaybackRound) async throws -> [ManualLyricsCandidate] {
+        guard projection.round == round, let track = projection.track else { throw ManualLyricsError.trackChanged }
+        guard !trackOverride.isPureMusic else { throw ManualLyricsError.markedInstrumental }
+        guard let searchEngine else { throw ManualLyricsError.unavailable }
+        let mode = fuzzyMatch
+        let results = try await searchEngine.manualCandidates(
+            for: track, title: title, artist: artist, fuzzyMatch: mode, customHTTPProvider: customHTTPProvider()
+        )
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard !trackOverride.isPureMusic else { throw ManualLyricsError.markedInstrumental }
+        guard fuzzyMatch == mode else { throw CancellationError() }
+        return results
+    }
+
+    public func selectManualLyrics(_ choice: ManualLyricsCandidate, for round: PlaybackRound) async throws {
+        guard projection.round == round, choice.trackKey == round.trackKey else { throw ManualLyricsError.trackChanged }
+        guard !trackOverride.isPureMusic else { throw ManualLyricsError.markedInstrumental }
+        guard let searchEngine else { throw ManualLyricsError.unavailable }
+        let id = UUID()
+        pendingChoiceID = id
+        defer { if pendingChoiceID == id { pendingChoiceID = nil } }
+        let lyrics = try await searchEngine.lyrics(for: choice)
+        try Task.checkCancellation()
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard pendingChoiceID == id else { throw CancellationError() }
+        try selectManualLyrics(lyrics, provider: choice.candidate.provider, serviceToken: choice.candidate.serviceToken, for: round)
+    }
+
+    public func setTrackOffset(_ seconds: TimeInterval, for round: PlaybackRound) throws {
+        guard seconds.isFinite else { throw ManualLyricsError.invalidLyrics }
+        try updateTrackOverride(for: round) { $0.trackOffsetSeconds = seconds }
+        publish()
+    }
+
+    public func adjustTrackOffset(by seconds: TimeInterval, for round: PlaybackRound) throws {
+        try setTrackOffset(trackOverride.trackOffsetSeconds + seconds, for: round)
+    }
+
+    public func setInstrumental(_ marked: Bool, for round: PlaybackRound) throws {
+        guard projection.round == round, let track = projection.track else { throw ManualLyricsError.trackChanged }
+        guard trackOverride.isPureMusic != marked else { return }
+        try updateTrackOverride(for: round) { $0.isPureMusic = marked }
+        pendingChoiceID = nil
+        clearLyrics(withdrawal: nil)
+        reloadLyrics(for: track, round: round)
+        publish()
+    }
+
+    public func importLocalLyrics(_ data: Data, named fileName: String, for round: PlaybackRound) throws {
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard let storage else { throw ManualLyricsError.unavailable }
+        let (savedName, lyrics) = try storage.importLyrics(data, named: fileName)
+        try updateTrackOverride(for: round) {
+            $0.localFileName = savedName
+            $0.trackOffsetSeconds = 0
+            $0.isPureMusic = false
+        }
+        pendingChoiceID = nil
+        clearLyrics(withdrawal: nil)
+        presentLyrics(lyrics.presentation, for: round)
+        publish()
+    }
+
+    /// The app calls this only after the user confirms the cache action.
+    public func clearAutomaticCache() throws {
+        try storage?.clearAutomaticCache()
+        autoCacheRevision += 1
+    }
+
+    public func setFuzzyMatch(_ enabled: Bool) throws {
+        guard fuzzyMatch != enabled else { return }
+        try clearAutomaticCache()
+        fuzzyMatch = enabled
+        persistFuzzyMatch(enabled)
+        if let track = projection.track, let round = projection.round {
+            clearLyrics(withdrawal: nil)
+            reloadLyrics(for: track, round: round)
+        }
+        publish()
+    }
+
+    private func updateTrackOverride(for round: PlaybackRound, _ update: (inout UserTrackOverride) -> Void) throws {
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        var updated = trackOverride
+        update(&updated)
+        updated.updatedAt = now()
+        if updated.trackKey != nil { try storage?.save(updated) }
+        trackOverride = updated
+    }
+
+    private func reloadLyrics(for track: MusicTrack, round: PlaybackRound) {
+        if trackOverride.isPureMusic {
+            presentLyrics(.instrumental, for: round)
+        } else if let fileName = trackOverride.localFileName, let lyrics = try? storage?.localLyrics(named: fileName) {
+            presentLyrics(lyrics.presentation, for: round)
+        } else if let selection = trackOverride.manualSelection {
+            if let lyrics = selection.cachedLyricsSnapshot, lyrics.hasVisibleText {
+                presentLyrics(lyrics.presentation, for: round)
+            } else {
+                startLookup(for: track, round: round, selection: selection)
+            }
+        } else if let key = track.stableKey, let cached = storage?.cachedLyrics(for: key, fuzzyMatch: fuzzyMatch) {
+            presentLyrics(cached, for: round)
+        } else {
+            startLookup(for: track, round: round)
+        }
+    }
+
+    private func presentLyrics(_ result: LyricPresentation, for round: PlaybackRound) {
         switch result {
         case .loading:
             return
@@ -214,7 +383,6 @@ public actor PlaybackCoordinator {
             projection.lyrics = result
             emit(.lookupFailed, for: round)
         }
-        publish()
     }
 
     public func recordFullscreenRender(
@@ -226,32 +394,86 @@ public actor PlaybackCoordinator {
         emit(.fullscreenRendered, for: round, at: renderedAt)
     }
 
-    private func startLookup(for track: MusicTrack, round: PlaybackRound) {
-        guard let lookup else { return }
+    private func startLookup(for track: MusicTrack, round: PlaybackRound, selection: ManualLyricSelection? = nil) {
+        let searchEngine = searchEngine
+        let lookup = lookup
+        guard lookup != nil || searchEngine != nil else {
+            if selection != nil { presentLyrics(.noMatch, for: round) }
+            return
+        }
+        let id = UUID()
+        let cacheRevision = autoCacheRevision
+        let fuzzyMatch = fuzzyMatch
+        let customHTTPProvider = customHTTPProvider
+        lookupID = id
         lookupTask = Task { [weak self] in
-            guard !Task.isCancelled, await self?.beginLookup(for: round) == true else { return }
-            let result = await lookup(track) { [weak self] in
-                await self?.recordOnlineLookup(for: round)
+            guard !Task.isCancelled, await self?.beginLookup(for: round, id: id) == true else { return }
+            let started: @Sendable () async -> Void = { [weak self] in
+                await self?.recordOnlineLookup(for: round, id: id)
             }
-            await self?.applyLyrics(result, for: round)
+            let result: LyricPresentation
+            if let selection {
+                if let searchEngine {
+                    await started()
+                    result = await searchEngine.restoreManualSelection(selection, for: track, fuzzyMatch: fuzzyMatch)
+                } else {
+                    result = .noMatch
+                }
+            } else if let lookup {
+                result = await lookup(track, started)
+            } else if let searchEngine {
+                result = await searchEngine.lookup(
+                    track, fuzzyMatch: fuzzyMatch, customHTTPProvider: customHTTPProvider(), onlineRequestStarted: started
+                )
+            } else {
+                result = .failed
+            }
+            await self?.finishLookup(result, for: round, id: id, cacheRevision: cacheRevision, selection: selection)
         }
     }
 
-    private func beginLookup(for round: PlaybackRound) -> Bool {
-        guard projection.round == round, projection.lyrics == .loading else { return false }
+    private func beginLookup(for round: PlaybackRound, id: UUID) -> Bool {
+        guard lookupID == id, projection.round == round, projection.lyrics == .loading else { return false }
         emit(.lookupStarted, for: round)
         return true
     }
 
-    private func recordOnlineLookup(for round: PlaybackRound) {
-        guard projection.round == round, projection.lyrics == .loading, !didStartOnlineLookup else { return }
+    private func recordOnlineLookup(for round: PlaybackRound, id: UUID) {
+        guard lookupID == id, projection.round == round, projection.lyrics == .loading, !didStartOnlineLookup else { return }
         didStartOnlineLookup = true
         emit(.onlineLookupStarted, for: round)
+    }
+
+    private func finishLookup(
+        _ result: LyricPresentation, for round: PlaybackRound, id: UUID, cacheRevision: UInt64,
+        selection: ManualLyricSelection?
+    ) {
+        guard lookupID == id, projection.round == round else { return }
+        lookupID = nil
+        lookupTask = nil
+        if let selection {
+            switch result {
+            case let .timeline(lyrics), let .plain(lyrics):
+                try? updateTrackOverride(for: round) {
+                    $0.manualSelection = ManualLyricSelection(
+                        provider: selection.provider, serviceToken: selection.serviceToken,
+                        cachedLyricsSnapshot: lyrics, selectedAt: selection.selectedAt
+                    )
+                }
+            default: break
+            }
+        } else if cacheRevision == autoCacheRevision, let key = projection.track?.stableKey {
+            try? storage?.cache(result, for: key, fuzzyMatch: fuzzyMatch)
+        }
+        guard projection.lyrics == .loading else { return }
+        presentLyrics(result, for: round)
+        publish()
     }
 
     private func clearLyrics(withdrawal: PlaybackRound?) {
         lookupTask?.cancel()
         lookupTask = nil
+        lookupID = nil
         projection.lyrics = .loading
         didStartOnlineLookup = false
         didRenderFullscreen = false
@@ -268,6 +490,7 @@ public actor PlaybackCoordinator {
     private func setIdle() {
         if projection.phase != .idle { playbackGeneration += 1 }
         clearLyrics(withdrawal: projection.round)
+        trackOverride = UserTrackOverride(trackKey: nil)
         projection = PlaybackProjection()
         projection.phase = .idle
     }
@@ -276,6 +499,9 @@ public actor PlaybackCoordinator {
         projectionRevision += 1
         projection.generation = playbackGeneration
         projection.revision = projectionRevision
+        projection.trackOffsetSeconds = projection.round == nil ? 0 : trackOverride.trackOffsetSeconds
+        projection.isMarkedInstrumental = projection.round != nil && trackOverride.isPureMusic
+        projection.fuzzyMatch = fuzzyMatch
         for continuation in subscribers.values {
             continuation.yield(projection)
         }
@@ -284,4 +510,16 @@ public actor PlaybackCoordinator {
     private func removeSubscriber(_ id: UUID) {
         subscribers.removeValue(forKey: id)
     }
+}
+
+extension Lyrics {
+    public func effectivePosition(_ playbackPosition: TimeInterval, trackOffsetSeconds: TimeInterval) -> TimeInterval {
+        playbackPosition + trackOffsetSeconds + Double(lrcOffsetMS) / 1_000
+    }
+
+    var hasVisibleText: Bool {
+        lines.contains { !$0.isFilteredOut && $0.text.contains { !$0.isWhitespace } }
+    }
+
+    var presentation: LyricPresentation { isSynced ? .timeline(self) : .plain(self) }
 }

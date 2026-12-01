@@ -30,17 +30,20 @@ struct LyrikaApp: App {
                 }
             )
         }
-        let coordinator = PlaybackCoordinator(lookup: { track, started in
-            guard let engine else { return .failed }
-            return await engine.lookup(
-                track, customHTTPProvider: CustomHTTPSettingsStore.configuredProvider(),
-                onlineRequestStarted: started
-            )
-        }, log: { event in
-            playbackLogger.info(
-                "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
-            )
-        })
+        let fallbackLookup: PlaybackCoordinator.LyricsLookup? = if engine == nil { { _, _ in .failed } } else { nil }
+        let coordinator = PlaybackCoordinator(
+            lookup: fallbackLookup,
+            lyricsDirectory: AppGroupResolver.current.directory,
+            fuzzyMatch: LyricsMatchingPreference.enabled,
+            searchEngine: engine,
+            customHTTPProvider: { CustomHTTPSettingsStore.configuredProvider() },
+            persistFuzzyMatch: { LyricsMatchingPreference.save($0) },
+            log: { event in
+                playbackLogger.info(
+                    "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
+                )
+            }
+        )
         _state = State(initialValue: AppState(coordinator: coordinator))
     }
 

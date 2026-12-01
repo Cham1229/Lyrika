@@ -20,7 +20,7 @@ public struct CurrentPlaybackSnapshot: Sendable {
     public func currentLine(at date: Date) -> LyricsLine? {
         guard case let .timeline(timeline) = lyrics,
               let position = playback?.extrapolatedPosition(at: date) else { return nil }
-        return timeline.currentLine(at: position)
+        return timeline.currentLine(at: timeline.effectivePosition(position, trackOffsetSeconds: record.trackOffsetSeconds ?? 0))
     }
 }
 
@@ -48,6 +48,7 @@ package struct SnapshotRecord: Codable, Sendable {
     package let track: MusicTrack?
     package let playback: PlaybackState?
     package let lyrics: LyricPresentation
+    package let trackOffsetSeconds: TimeInterval?
     package let artworkID: UUID?
 
     package init(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) {
@@ -58,12 +59,14 @@ package struct SnapshotRecord: Codable, Sendable {
         track = projection.track
         playback = projection.playback
         lyrics = projection.lyrics
+        trackOffsetSeconds = projection.trackOffsetSeconds
         self.artworkID = artworkID
     }
 
     package func matches(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) -> Bool {
         playbackGeneration == generation && phase == projection.phase && track == projection.track
             && playback == projection.playback && lyrics == projection.lyrics && self.artworkID == artworkID
+            && (trackOffsetSeconds ?? 0) == projection.trackOffsetSeconds
     }
 }
 

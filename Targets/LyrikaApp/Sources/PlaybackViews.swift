@@ -32,7 +32,7 @@ struct PlaybackHomeView: View {
             .navigationTitle(showsOnboarding ? "连接音乐" : "Lyrika")
             .toolbar {
                 NavigationLink {
-                    AppleMusicSettingsView(source: state.appleMusic)
+                    AppleMusicSettingsView(state: state)
                 } label: {
                     Label("设置", systemImage: "gearshape")
                 }
@@ -68,7 +68,7 @@ struct PlaybackHomeView: View {
         }
         if !state.appleMusic.activitiesEnabled {
             NavigationLink("实时活动未开启") {
-                AppleMusicSettingsView(source: state.appleMusic)
+                AppleMusicSettingsView(state: state)
             }
         }
         Section("当前播放") {
@@ -144,6 +144,7 @@ private struct PlaybackTrackHeading: View {
 private struct FullscreenPlaybackView: View {
     let state: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var lyricSearch: ManualLyricsSearchContext?
 
     var body: some View {
         NavigationStack {
@@ -162,6 +163,28 @@ private struct FullscreenPlaybackView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+                if let round = projection.round {
+                    ToolbarItem(placement: .primaryAction) {
+                        ManualLyricsTrackMenu(state: state, round: round)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, alignment: .trailing) {
+                if let round = projection.round, let track = projection.track {
+                    Button("搜索歌词", systemImage: "magnifyingglass") {
+                        lyricSearch = ManualLyricsSearchContext(round: round, track: track)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 8)
+                }
+            }
+            .sheet(item: $lyricSearch) { context in
+                ManualLyricsSearchView(state: state, context: context)
+            }
+            .onChange(of: projection.round) { _, round in
+                if lyricSearch?.round != round { lyricSearch = nil }
             }
         }
     }
@@ -173,7 +196,7 @@ private struct FullscreenPlaybackView: View {
             ProgressView("歌词加载中…")
         case let .timeline(lyrics):
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: projection.playback?.isPlaying != true)) { context in
-                if let position = projection.playback?.extrapolatedPosition(at: context.date),
+                if let position = projection.effectiveLyricPosition(at: context.date),
                    let line = lyrics.currentLine(at: position), let round = projection.round {
                     FullScreenLyricsView(lyrics: lyrics, effectiveTime: position)
                         .onChange(of: line, initial: true) { _, line in

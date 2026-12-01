@@ -36,21 +36,22 @@ struct AppleMusicAccessRow: View {
 
 @MainActor
 struct AppleMusicSettingsView: View {
-    let source: AppleMusicPlayback
+    let state: AppState
 
     var body: some View {
         Form {
             Section("连接音乐") {
-                AppleMusicAccessRow(source: source)
+                AppleMusicAccessRow(source: state.appleMusic)
             }
             Section("实时活动") {
-                LiveActivityPermissionRow(enabled: source.activitiesEnabled)
+                LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
             }
             Section("歌词来源") {
                 NavigationLink("自定义 HTTPS 歌词源") {
                     CustomHTTPProviderSettingsView()
                 }
             }
+            LyricsSearchSettingsSection(state: state)
         }
         .navigationTitle("设置")
     }

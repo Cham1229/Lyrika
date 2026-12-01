@@ -6,7 +6,7 @@ import LyrikaAppleMusic
 @MainActor
 @Observable
 final class AppState {
-    private let coordinator: PlaybackCoordinator
+    let coordinator: PlaybackCoordinator
     private let snapshotPublication: PlaybackSnapshotPublication
     let appleMusic: AppleMusicPlayback
     private(set) var playback = PlaybackProjection()

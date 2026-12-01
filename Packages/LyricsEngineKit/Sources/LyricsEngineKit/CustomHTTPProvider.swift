@@ -54,7 +54,8 @@ public struct CustomHTTPProvider: LyricsProviderProtocol {
 
         let track = query.track
         let variant = LyricsSearchQuery.variants(
-            for: track, aliases: config.singerAliases, fuzzyMatch: query.fuzzyMatch
+            for: track, aliases: config.singerAliases, fuzzyMatch: query.fuzzyMatch,
+            title: query.title, artist: query.artist
         ).dropFirst().first
         var request = URLRequest(
             url: resolveURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: min(timeout, limit)
@@ -65,7 +66,7 @@ public struct CustomHTTPProvider: LyricsProviderProtocol {
         if let bearerToken { request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONEncoder().encode(ResolveRequest(
             platform: track.platform, canonicalTrackId: track.stableKey?.canonicalID,
-            title: track.title, artist: track.artist, aliasedTitle: variant?.title, aliasedArtist: variant?.artist,
+            title: query.title, artist: query.artist, aliasedTitle: variant?.title, aliasedArtist: variant?.artist,
             album: track.album, durationSeconds: track.duration, fuzzyMatch: query.fuzzyMatch
         ))
 

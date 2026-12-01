@@ -1,5 +1,14 @@
 import Foundation
 
+public struct ManualLyricsCandidate: Identifiable, Hashable, Sendable {
+    public let candidate: LyricsCandidate
+    public let matchScore: Double
+    fileprivate let query: LyricsSearchQuery
+
+    public var id: String { "\(candidate.provider.rawValue):\(candidate.serviceToken)" }
+    var trackKey: String { query.track.dedupKey }
+}
+
 /// Runs online searches and retains source health across playback rounds.
 public actor LyricsSearchEngine {
     private let providers: [any LyricsProviderProtocol]
@@ -34,10 +43,7 @@ public actor LyricsSearchEngine {
             breakers.removeValue(forKey: .customHTTP)
         }
         let config = repository.snapshot()
-        let providers = customHTTPProvider.map { configured in
-            self.providers.filter { $0.id != .customHTTP } + [configured]
-        } ?? self.providers
-        let sources = providers.compactMap { SearchSource(provider: $0, track: track, config: config) }
+        let sources = providers(including: customHTTPProvider).compactMap { SearchSource(provider: $0, track: track, config: config) }
         guard !sources.isEmpty else { return .noMatch }
         let queries = LyricsSearchQuery.variants(for: track, aliases: config.singerAliases, fuzzyMatch: fuzzyMatch)
         let scorer = LyricsQualityScorer(queries: queries, policy: config.scoring)
@@ -140,6 +146,128 @@ public actor LyricsSearchEngine {
         if breakers[id]?.isAvailable(at: now()) != false { return true }
         circuitSkipped(id)
         return false
+    }
+
+    public func manualCandidates(
+        for track: MusicTrack, title: String, artist: String, fuzzyMatch: Bool,
+        customHTTPProvider: CustomHTTPProvider? = nil
+    ) async throws -> [ManualLyricsCandidate] {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return [] }
+        let config = repository.snapshot()
+        let normalize = LyricsQualityScorer.normalized
+        let includeDirect = normalize(title) == normalize(track.title) && normalize(artist) == normalize(track.artist)
+        let sources = providers(including: customHTTPProvider).compactMap { provider -> SearchSource? in
+            guard includeDirect || provider.id != .amllTTML else { return nil }
+            return SearchSource(provider: provider, track: track, config: config)
+        }
+        guard !sources.isEmpty else { throw ManualLyricsError.unavailable }
+        let queries = LyricsSearchQuery.variants(
+            for: track, aliases: config.singerAliases, fuzzyMatch: fuzzyMatch, title: title, artist: artist
+        )
+        let (events, output) = AsyncStream<ManualSearchEvent>.makeStream()
+        let start = ContinuousClock.now
+        let deadline = start + .milliseconds(config.orchestration.hardTimeoutMS)
+        let timeout = Task {
+            do {
+                try await ContinuousClock().sleep(until: deadline)
+                output.yield(.deadline)
+            } catch {}
+        }
+        let tasks = sources.map { source in
+            Task {
+                let budget = SourceSearchBudget(
+                    sourceDeadline: min(deadline, start + .milliseconds(source.timeoutMS)), hardDeadline: deadline
+                )
+                do {
+                    let candidates = try await source.manualCandidates(queries: queries, config: config, budget: budget)
+                    output.yield(.completed(candidates))
+                } catch {
+                    output.yield(.failed)
+                }
+            }
+        }
+        defer {
+            output.finish()
+            timeout.cancel()
+            tasks.forEach { $0.cancel() }
+        }
+        var completed = 0
+        var anyHealthy = false
+        var results: [ManualLyricsCandidate] = []
+        search: for await event in events {
+            try Task.checkCancellation()
+            switch event {
+            case let .completed(candidates):
+                anyHealthy = true
+                results += candidates
+            case .failed: break
+            case .deadline: break search
+            }
+            completed += 1
+            if completed == sources.count { break }
+        }
+        try Task.checkCancellation()
+        guard anyHealthy else { throw ManualLyricsError.unavailable }
+        return results.sorted(by: ManualLyricsCandidate.ranksBefore)
+    }
+
+    private func providers(including customProvider: CustomHTTPProvider?) -> [any LyricsProviderProtocol] {
+        guard let customProvider else { return providers }
+        return providers.filter { $0.id != .customHTTP } + [customProvider]
+    }
+
+    public func lyrics(for choice: ManualLyricsCandidate) async throws -> Lyrics {
+        if let inlineLyrics = choice.candidate.inlineLyrics { return inlineLyrics }
+        return try await fetchSelection(choice.candidate.provider, token: choice.candidate.serviceToken, query: choice.query)
+    }
+
+    func restoreManualSelection(_ selection: ManualLyricSelection, for track: MusicTrack, fuzzyMatch: Bool) async -> LyricPresentation {
+        do {
+            let query = LyricsSearchQuery(track: track, title: track.title, artist: track.artist, fuzzyMatch: fuzzyMatch)
+            return try await fetchSelection(selection.provider, token: selection.serviceToken, query: query).presentation
+        } catch LyricsProviderError.notFound {
+            return .noMatch
+        } catch LyricsProviderError.instrumental {
+            return .instrumental
+        } catch {
+            return .failed
+        }
+    }
+
+    private func fetchSelection(_ id: LyricProviderID, token: String, query: LyricsSearchQuery) async throws -> Lyrics {
+        try Task.checkCancellation()
+        let config = repository.snapshot()
+        guard let provider = providers.first(where: { $0.id == id }),
+              let source = SearchSource(provider: provider, track: query.track, config: config) else {
+            throw LyricsProviderError.notFound
+        }
+        let timeout = Double(min(source.timeoutMS, config.orchestration.hardTimeoutMS)) / 1_000
+        let lyrics: Lyrics
+        if id == .amllTTML {
+            guard token == query.track.stableKey?.rawExternalIDForAMLL,
+                  let direct = try await provider.lookupDirect(track: query.track, config: config, timeout: timeout) else {
+                throw LyricsProviderError.notFound
+            }
+            lyrics = direct
+        } else {
+            lyrics = try await provider.fetchLyrics(token: token, query: query, config: config, timeout: timeout)
+        }
+        try Task.checkCancellation()
+        guard lyrics.hasVisibleText else { throw LyricsProviderError.invalidResponse }
+        return lyrics
+    }
+}
+
+private enum ManualSearchEvent: Sendable {
+    case completed([ManualLyricsCandidate]), failed, deadline
+}
+
+private extension ManualLyricsCandidate {
+    static func ranksBefore(_ left: Self, _ right: Self) -> Bool {
+        if left.matchScore != right.matchScore { return left.matchScore > right.matchScore }
+        return left.id < right.id
     }
 }
 
@@ -262,6 +390,48 @@ private struct SearchSource: Sendable {
         } else if finishedAt < hardDeadline {
             output.yield(.finished(provider.id, outcome))
         }
+    }
+
+    func manualCandidates(
+        queries: [LyricsSearchQuery], config: LyricsRemoteConfig, budget: SourceSearchBudget
+    ) async throws -> [ManualLyricsCandidate] {
+        guard let original = queries.first else { return [] }
+        if direct {
+            guard let token = original.track.stableKey?.rawExternalIDForAMLL,
+                  let lyrics = try await provider.lookupDirect(track: original.track, config: config, timeout: budget.remainingTime()),
+                  lyrics.hasVisibleText else { return [] }
+            let candidate = LyricsCandidate(provider: provider.id, serviceToken: token, title: original.title,
+                                            artist: original.artist, duration: original.track.duration, inlineLyrics: lyrics)
+            return [ManualLyricsCandidate(candidate: candidate, matchScore: 1, query: original)]
+        }
+
+        let ordered = provider.id == .customHTTP ? Array(queries.prefix(1))
+            : preferAliasedQuery ? Array(queries.dropFirst()) + queries.prefix(1) : queries
+        let scorer = LyricsQualityScorer(queries: queries, policy: config.scoring)
+        var results: [String: ManualLyricsCandidate] = [:]
+        var successfulQuery = false
+        var lastError: Error?
+        for query in ordered {
+            do {
+                let candidates = try await provider.searchForSelection(query: query, config: config, timeout: budget.remainingTime())
+                successfulQuery = true
+                for candidate in candidates where candidate.provider == provider.id && !candidate.serviceToken.isEmpty {
+                    guard results[candidate.serviceToken] == nil,
+                          candidate.inlineLyrics?.hasVisibleText != false,
+                          let score = scorer.match(candidate, enforceThresholds: false) else { continue }
+                    results[candidate.serviceToken] = ManualLyricsCandidate(candidate: candidate, matchScore: score, query: query)
+                }
+            } catch LyricsProviderError.notFound {
+                successfulQuery = true
+            } catch LyricsProviderError.instrumental {
+                successfulQuery = true
+            } catch {
+                lastError = error
+            }
+        }
+        try Task.checkCancellation()
+        if !successfulQuery, let lastError { throw lastError }
+        return Array(results.values.sorted(by: ManualLyricsCandidate.ranksBefore).prefix(maxCandidates))
     }
 
     private func search(
