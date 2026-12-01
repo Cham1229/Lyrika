@@ -15,6 +15,13 @@ public struct LyricsRemoteConfig: Decodable, Equatable, Sendable {
     public private(set) var singerAliases: [String: SingerAlias]
     public let featureFlags: FeatureFlags
 
+    var customHTTPPolicy: Provider {
+        providers.first { $0.id == LyricProviderID.customHTTP.rawValue } ?? Provider(
+            id: LyricProviderID.customHTTP.rawValue, enabled: true, priority: 50,
+            preferAliasedQuery: false, timeoutMS: CustomHTTPProvider.timeoutMS, maxCandidates: 5
+        )
+    }
+
     public struct AMLL: Decodable, Equatable, Sendable {
         public let enabled: Bool
         public let timeoutMS: Int

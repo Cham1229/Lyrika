@@ -7,6 +7,7 @@ public actor LyricsSearchEngine {
     private let now: @Sendable () -> Date
     private let circuitSkipped: @Sendable (LyricProviderID) -> Void
     private var breakers: [LyricProviderID: SourceCircuitBreaker] = [:]
+    private var configuredCustomHTTPProvider: CustomHTTPProvider?
 
     public init(
         providers: [any LyricsProviderProtocol], repository: ConfigRepository,
@@ -20,13 +21,24 @@ public actor LyricsSearchEngine {
         self.circuitSkipped = circuitSkipped
     }
 
+    /// Pass the current main-app custom provider on each lookup so saved settings take effect.
     public func lookup(
         _ track: MusicTrack, fuzzyMatch: Bool = false,
+        customHTTPProvider: CustomHTTPProvider? = nil,
         onlineRequestStarted: @Sendable () async -> Void = {}
     ) async -> LyricPresentation {
+        guard !Task.isCancelled else { return .noMatch }
+        // Failure history belongs to the endpoint and credentials that produced it.
+        if !CustomHTTPProvider.hasSameConfiguration(customHTTPProvider, configuredCustomHTTPProvider) {
+            configuredCustomHTTPProvider = customHTTPProvider
+            breakers.removeValue(forKey: .customHTTP)
+        }
         let config = repository.snapshot()
+        let providers = customHTTPProvider.map { configured in
+            self.providers.filter { $0.id != .customHTTP } + [configured]
+        } ?? self.providers
         let sources = providers.compactMap { SearchSource(provider: $0, track: track, config: config) }
-        guard !sources.isEmpty, !Task.isCancelled else { return .noMatch }
+        guard !sources.isEmpty else { return .noMatch }
         let queries = LyricsSearchQuery.variants(for: track, aliases: config.singerAliases, fuzzyMatch: fuzzyMatch)
         let scorer = LyricsQualityScorer(queries: queries, policy: config.scoring)
 
@@ -56,6 +68,8 @@ public actor LyricsSearchEngine {
         hardTimer = timer(at: hardDeadline, send: .deadline, to: output)
         for source in available {
             let id = source.provider.id
+            if id == .customHTTP,
+               !CustomHTTPProvider.hasSameConfiguration(customHTTPProvider, configuredCustomHTTPProvider) { continue }
             guard let permit = breakers[id, default: SourceCircuitBreaker()].begin(at: now()) else {
                 circuitSkipped(id)
                 continue
@@ -198,9 +212,11 @@ private struct SearchSource: Sendable {
             preferAliasedQuery = false
             maxCandidates = 1
         } else {
-            guard provider.id != .localFile, let policy = config.providers.first(where: { $0.id == provider.id.rawValue }),
+            let policy = provider.id == .customHTTP ? config.customHTTPPolicy
+                : config.providers.first { $0.id == provider.id.rawValue }
+            guard provider.id != .localFile, let policy,
                   policy.enabled, policy.timeoutMS > 0, policy.maxCandidates > 0 else { return nil }
-            timeoutMS = policy.timeoutMS
+            timeoutMS = provider.id == .customHTTP ? min(policy.timeoutMS, CustomHTTPProvider.timeoutMS) : policy.timeoutMS
             priority = policy.priority
             preferAliasedQuery = policy.preferAliasedQuery
             maxCandidates = policy.maxCandidates
@@ -252,7 +268,9 @@ private struct SearchSource: Sendable {
         queries: [LyricsSearchQuery], scorer: LyricsQualityScorer, config: LyricsRemoteConfig,
         budget: SourceSearchBudget, emit: (Lyrics, Double) throws -> Void
     ) async -> SourceSearchOutcome {
-        let ordered = preferAliasedQuery ? Array(queries.dropFirst()) + queries.prefix(1) : queries
+        // One v1 request already carries the original names and their aliases.
+        let ordered = provider.id == .customHTTP ? Array(queries.prefix(1))
+            : preferAliasedQuery ? Array(queries.dropFirst()) + queries.prefix(1) : queries
         var fetched: Set<String> = []
         var foundLyrics = false
         var outcome = SourceSearchOutcome.healthy
