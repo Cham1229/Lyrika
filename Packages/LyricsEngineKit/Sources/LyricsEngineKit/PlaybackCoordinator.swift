@@ -36,6 +36,7 @@ public struct PlaybackRound: Hashable, Sendable {
 public enum LyricPresentation: Codable, Equatable, Sendable {
     case loading
     case timeline(Lyrics)
+    case plain(Lyrics)
     case noMatch
     case instrumental
     case failed
@@ -204,6 +205,8 @@ public actor PlaybackCoordinator {
         case .timeline, .noMatch:
             projection.lyrics = .noMatch
             emit(.noMatch, for: round)
+        case .plain:
+            projection.lyrics = result
         case .instrumental:
             projection.lyrics = result
             emit(.instrumental, for: round)

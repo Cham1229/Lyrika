@@ -101,6 +101,20 @@ private struct FullscreenPlaybackView: View {
                     Text("等待歌词开始").foregroundStyle(.secondary)
                 }
             }
+        case let .plain(lyrics):
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("仅找到无时间轴歌词")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: lyrics.lines.filter { !$0.isFilteredOut }.map(\.text).joined(separator: "\n"))
+                        .font(.title2.weight(.bold))
+                        .lineSpacing(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 12)
+            }
+            .id(projection.round)
         case .noMatch:
             Text("未找到歌词")
         case .instrumental:

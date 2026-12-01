@@ -1,33 +1,57 @@
 import Foundation
 
 struct LyricsQualityScorer {
-    let queries: [LyricsSearchQuery]
-    let policy: LyricsRemoteConfig.Scoring
+    private let titles: [String]
+    private let artists: [String]
+    private let expectedDuration: TimeInterval?
+    private let fuzzyMatch: Bool
+    private let policy: LyricsRemoteConfig.Scoring
+
+    init(queries: [LyricsSearchQuery], policy: LyricsRemoteConfig.Scoring) {
+        self.init(
+            titles: queries.map(\.title), artists: queries.map(\.artist), duration: queries.first?.track.duration,
+            fuzzyMatch: queries.first?.fuzzyMatch ?? false, policy: policy
+        )
+    }
+
+    init(
+        titles: [String], artists: [String], duration: TimeInterval?, fuzzyMatch: Bool, policy: LyricsRemoteConfig.Scoring
+    ) {
+        self.titles = titles
+        self.artists = artists
+        expectedDuration = duration
+        self.fuzzyMatch = fuzzyMatch
+        self.policy = policy
+    }
 
     func match(_ candidate: LyricsCandidate) -> Double? {
-        guard let original = queries.first else { return nil }
-        let title = Self.title(candidate.title, fuzzy: original.fuzzyMatch)
-        let referenceTitles = queries.map { Self.title($0.title, fuzzy: original.fuzzyMatch) }
+        match(title: candidate.title, artist: candidate.artist, duration: candidate.duration)
+    }
+
+    func match(title candidateTitle: String, artist candidateArtist: String, duration: TimeInterval?) -> Double? {
+        let title = Self.title(candidateTitle, fuzzy: fuzzyMatch)
+        let referenceTitles = titles.map { Self.title($0, fuzzy: fuzzyMatch) }
         let titleScore = referenceTitles
             .filter { Self.versionTags($0) == Self.versionTags(title) }
             .map { Self.titleSimilarity(title, $0) }
             .max() ?? 0
-        let artist = Self.artists(candidate.artist)
-        let artistScore = queries.map { query -> Double in
-            let reference = Self.artists(query.artist)
+        let artist = Self.artists(candidateArtist)
+        let artistScore = artists.map { name -> Double in
+            let reference = Self.artists(name)
             let total = artist.union(reference).count
             return total == 0 ? 0 : Double(artist.intersection(reference).count) / Double(total)
         }.max() ?? 0
 
         let durationScore: Double
-        if let expected = original.track.duration, let actual = candidate.duration, actual.isFinite, actual > 0 {
+        if let expected = expectedDuration, expected.isFinite, expected > 0,
+           let actual = duration, actual.isFinite, actual > 0 {
             durationScore = max(0, 1 - max(0, abs(expected - actual) - 2) / 18)
         } else {
             durationScore = 0.75
         }
         let match = 0.50 * titleScore + 0.30 * artistScore + 0.20 * durationScore
-        let minimumTitle = original.fuzzyMatch ? policy.fuzzyMinTitleScore : policy.strictMinTitleScore
-        let minimumMatch = original.fuzzyMatch ? policy.fuzzyMinScore : policy.strictMinScore
+        let minimumTitle = fuzzyMatch ? policy.fuzzyMinTitleScore : policy.strictMinTitleScore
+        let minimumMatch = fuzzyMatch ? policy.fuzzyMinScore : policy.strictMinScore
         guard titleScore > 0, titleScore >= minimumTitle, match >= minimumMatch else { return nil }
         return match
     }
