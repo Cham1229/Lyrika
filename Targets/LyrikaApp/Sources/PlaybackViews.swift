@@ -29,32 +29,7 @@ struct PlaybackHomeView: View {
     }
 
     var body: some View {
-        let track = state.displayedTrack
-        NavigationStack(path: $navigation) {
-            PlaybackArtworkReader(url: track?.artworkURL, localImage: track.flatMap { state.appleMusic.localArtwork(for: $0) }) {
-                image, _ in
-                dashboard(image: image)
-                    .safeAreaInset(edge: .bottom) {
-                        MiniPlaybackBar(title: track?.title ?? miniStatus, artist: track?.artist, image: image) {
-                            showsFullscreen = true
-                        } controls: {
-                            PlaybackControls(state: state)
-                        } source: {
-                            musicAppButton
-                        }
-                    }
-            }
-            .navigationTitle("Lyrika")
-            .toolbar { dashboardToolbar }
-            .navigationDestination(for: PlaybackRoute.self) { route in
-                switch route {
-                case .settings: PlaybackSettingsView(state: state)
-                case .appleMusic: AppleMusicConnectionSettingsView(state: state)
-                case .spotify: SpotifyConnectionSettingsView(state: state)
-                case .help: PlaybackHelpView()
-                }
-            }
-        }
+        playbackNavigation
         .onChange(of: showsOnboarding, initial: true) { _, needsOnboarding in
             if pendingFullscreenOnLaunch == nil { pendingFullscreenOnLaunch = opensFullscreenOnLaunch }
             if pendingFullscreenOnLaunch == true && !needsOnboarding {
@@ -86,8 +61,34 @@ struct PlaybackHomeView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var dashboardToolbar: some ToolbarContent {
+    private var playbackNavigation: some View {
+        NavigationStack(path: $navigation) {
+            dashboardScreen
+                .navigationTitle("Lyrika")
+                .toolbar(content: dashboardToolbar)
+                .navigationDestination(for: PlaybackRoute.self, destination: destination)
+        }
+    }
+
+    private var dashboardScreen: some View {
+        let track = state.displayedTrack
+        return PlaybackArtworkReader(
+            url: track?.artworkURL, localImage: track.flatMap { state.appleMusic.localArtwork(for: $0) }
+        ) { image, _ in
+            dashboard(image: image)
+                .safeAreaInset(edge: .bottom) {
+                    MiniPlaybackBar(title: track?.title ?? miniStatus, artist: track?.artist, image: image) {
+                        showsFullscreen = true
+                    } controls: {
+                        PlaybackControls(state: state)
+                    } source: {
+                        musicAppButton
+                    }
+                }
+        }
+    }
+
+    private func dashboardToolbar() -> some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 navigation.append(.help)
@@ -97,6 +98,16 @@ struct PlaybackHomeView: View {
             NavigationLink(value: PlaybackRoute.settings) {
                 Label("设置", systemImage: "gearshape")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ route: PlaybackRoute) -> some View {
+        switch route {
+        case .settings: PlaybackSettingsView(state: state)
+        case .appleMusic: AppleMusicConnectionSettingsView(state: state)
+        case .spotify: SpotifyConnectionSettingsView(state: state)
+        case .help: PlaybackHelpView()
         }
     }
 
