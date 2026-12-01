@@ -1,34 +1,5 @@
 import LyricsEngineKit
-import LyrikaSpotifyWeb
 import SwiftUI
-
-@MainActor
-struct SpotifyWebPlaybackControls: View {
-    let playback: SpotifyWebPlayback
-    let state: PlaybackState
-    let track: MusicTrack
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 28) {
-                control("上一首", "backward.fill", .previous)
-                control(state.isPlaying ? "暂停" : "播放", state.isPlaying ? "pause.fill" : "play.fill",
-                        state.isPlaying ? .pause : .play)
-                control("下一首", "forward.fill", .next)
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .disabled(playback.isSendingControl || playback.requiresPremium)
-            if let status = playback.statusMessage {
-                Text(status).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func control(_ label: String, _ symbol: String, _ command: SpotifyWebControl) -> some View {
-        Button(label, systemImage: symbol) { Task { await playback.control(command, track: track) } }
-    }
-}
 
 @MainActor
 struct SpotifyWebFavoriteButton: View {
@@ -44,11 +15,23 @@ struct SpotifyWebFavoriteButton: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Group {
                     if let saved {
-                        Button(saved ? "取消收藏" : "收藏", systemImage: saved ? "heart.fill" : "heart") {
+                        Button {
                             Task { await update(!saved) }
+                        } label: {
+                            Image(systemName: saved ? "heart.fill" : "heart")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel(saved ? "取消收藏" : "收藏")
                     } else if problem != nil {
-                        Button("重试读取收藏", systemImage: "arrow.clockwise") { requestedRetry += 1 }
+                        Button {
+                            requestedRetry += 1
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("重试读取收藏")
                     } else {
                         ProgressView().accessibilityLabel("读取收藏")
                     }
@@ -57,7 +40,10 @@ struct SpotifyWebFavoriteButton: View {
                 .buttonStyle(.borderless)
                 .disabled(pending)
                 if let problem {
-                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
             }
             .task(id: requestedRetry) { await load() }

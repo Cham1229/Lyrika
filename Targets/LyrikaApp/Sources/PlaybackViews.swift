@@ -1,46 +1,72 @@
-import SwiftUI
 import LyricsEngineKit
 import MusicKit
+import SwiftUI
+import UIKit
 
 @MainActor
 struct PlaybackHomeView: View {
     let state: AppState
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @AppStorage("lyrika.v1.skippedAppleMusicOnboarding") private var skippedAppleMusicOnboarding = false
+    @AppStorage(FullscreenLyricsPreferences.launchKey, store: FullscreenLyricsPreferences.store)
+    private var opensFullscreenOnLaunch = false
+    @State private var pendingFullscreenOnLaunch: Bool?
     @State private var showsFullscreen = false
     @State private var showsOfflinePreview = false
+    @State private var navigation: [PlaybackRoute] = []
+    private let offlineTrack = OfflineTrack.load()
+
+    private enum PlaybackRoute: Hashable { case settings, appleMusic, spotify, help }
 
     private var showsOnboarding: Bool {
         state.selectedSource == .appleMusic && state.appleMusic.authorization == .notDetermined
             && !skippedAppleMusicOnboarding
     }
 
+    private var samplesAppleMusicProgress: Bool {
+        scenePhase == .active && state.selectedSource == .appleMusic && state.appleMusic.isAuthorized
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                OpenedLyricsFileControls(state: state)
-                if showsOnboarding {
-                    Section("连接音乐") {
-                        AppleMusicAccessRow(source: state.appleMusic)
-                        NavigationLink("Spotify") {
-                            SpotifyConnectionSettingsView(state: state)
+        let track = state.displayedTrack
+        NavigationStack(path: $navigation) {
+            PlaybackArtworkReader(url: track?.artworkURL, localImage: track.flatMap { state.appleMusic.localArtwork(for: $0) }) {
+                image, _ in
+                dashboard(image: image)
+                    .safeAreaInset(edge: .bottom) {
+                        MiniPlaybackBar(title: track?.title ?? miniStatus, artist: track?.artist, image: image) {
+                            showsFullscreen = true
+                        } controls: {
+                            PlaybackControls(state: state)
+                        } source: {
+                            musicAppButton
                         }
-                        Button("暂时跳过") { skippedAppleMusicOnboarding = true }
                     }
-                    Section("实时活动") {
-                        LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
+            }
+            .navigationTitle("Lyrika")
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("使用帮助", systemImage: "questionmark.circle") { navigation.append(.help) }
+                    NavigationLink(value: PlaybackRoute.settings) {
+                        Label("设置", systemImage: "gearshape")
                     }
-                } else {
-                    homeSections
                 }
             }
-            .navigationTitle(showsOnboarding ? "连接音乐" : "Lyrika")
-            .toolbar {
-                NavigationLink {
-                    AppleMusicSettingsView(state: state)
-                } label: {
-                    Label("设置", systemImage: "gearshape")
+            .navigationDestination(for: PlaybackRoute.self) { route in
+                switch route {
+                case .settings: PlaybackSettingsView(state: state)
+                case .appleMusic: AppleMusicConnectionSettingsView(state: state)
+                case .spotify: SpotifyConnectionSettingsView(state: state)
+                case .help: PlaybackHelpView()
                 }
+            }
+        }
+        .onChange(of: showsOnboarding, initial: true) { _, needsOnboarding in
+            if pendingFullscreenOnLaunch == nil { pendingFullscreenOnLaunch = opensFullscreenOnLaunch }
+            if pendingFullscreenOnLaunch == true && !needsOnboarding {
+                pendingFullscreenOnLaunch = false
+                showsFullscreen = true
             }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -56,215 +82,207 @@ struct PlaybackHomeView: View {
         }
         .fullScreenCover(isPresented: $showsFullscreen) {
             FullscreenPlaybackView(state: state)
+                .defaultAppStorage(FullscreenLyricsPreferences.store)
         }
         .sheet(isPresented: $showsOfflinePreview) {
-            if let track = OfflineTrack.load() {
-                OfflineLyricsView(track: track)
+            if let offlineTrack {
+                OfflineLyricsView(track: offlineTrack)
             } else {
                 ContentUnavailableView("离线歌词加载失败", systemImage: "music.note")
             }
         }
     }
 
-    private var samplesAppleMusicProgress: Bool {
-        scenePhase == .active && state.selectedSource == .appleMusic && state.appleMusic.isAuthorized
-    }
-
-    @ViewBuilder
-    private var homeSections: some View {
-        if state.selectedSource == .appleMusic && !state.appleMusic.isAuthorized {
-            Section("Apple Music") {
-                AppleMusicAccessRow(source: state.appleMusic)
-            }
-        } else if state.selectedSource == .spotifyAppRemote {
-            Section("Spotify") {
-                SpotifyQuickModeStatusRow(playback: state.spotifyQuick)
-            }
-        } else if let message = state.spotifyWeb.statusMessage, state.playback.phase != .active {
-            Section("Spotify") {
-                Text(message).foregroundStyle(.secondary)
-            }
-        }
-        if !state.appleMusic.activitiesEnabled {
-            NavigationLink("实时活动未开启") {
-                AppleMusicSettingsView(state: state)
-            }
-        }
-        Section("当前播放") {
-            PlaybackTrackHeading(state: state)
-            PlaybackControlRow(state: state)
-        }
-        Button("全屏歌词", systemImage: "arrow.up.left.and.arrow.down.right") {
-            showsFullscreen = true
-        }
-        Button("离线歌词预览", systemImage: "music.note") {
-            showsOfflinePreview = true
-        }
-    }
-}
-
-@MainActor
-private struct PlaybackControlRow: View {
-    let state: AppState
-
-    var body: some View {
-        if let playback = state.playback.playback, let track = state.playback.track,
-           let round = state.playback.round {
-            if state.selectedSource == .appleMusic && state.appleMusic.isCurrent(track) {
-                AppleMusicControls(source: state.appleMusic, playback: playback, track: track)
-                    .id(round)
-            } else if state.selectedSource == .spotifyWeb && track.platform == .spotify {
-                SpotifyWebPlaybackControls(playback: state.spotifyWeb, state: playback, track: track)
-                    .id(round)
-            }
-        }
-    }
-}
-
-@MainActor
-private struct PlaybackTrackHeading: View {
-    let state: AppState
-    var showsRating = false
-
-    var body: some View {
-        if state.selectedSource == .appleMusic && !state.appleMusic.isAuthorized {
-            Text("Apple Music 未连接").foregroundStyle(.secondary)
-        } else {
-            heading
-        }
-    }
-
-    @ViewBuilder
-    private var heading: some View {
-        let projection = state.playback
-        if state.selectedSource == .appleMusic && state.appleMusic.waitingForEntry {
-            Text("等待 Apple Music 同步").foregroundStyle(.secondary)
-        } else {
-            switch projection.phase {
-            case .coldSyncing:
-                ProgressView("正在同步播放状态")
-            case .idle:
-                Text("未在播放")
-            case .active:
-                if let track = projection.track {
-                    HStack(spacing: 12) {
-                        PlaybackArtwork(url: track.artworkURL, localImage: state.appleMusic.localArtwork(for: track))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(track.title).font(.headline)
-                            Text(track.artist).foregroundStyle(.secondary)
-                        }
-                        if showsRating, state.appleMusic.isCurrent(track), let round = projection.round {
-                            Spacer()
-                            AppleMusicRatingButton(source: state.appleMusic, track: track).id(round)
-                        } else if showsRating, state.selectedSource == .spotifyWeb,
-                                  track.platform == .spotify, let round = projection.round {
-                            Spacer()
-                            SpotifyWebFavoriteButton(playback: state.spotifyWeb, track: track).id(round)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@MainActor
-private struct FullscreenPlaybackView: View {
-    let state: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var lyricSearch: ManualLyricsSearchContext?
-
-    var body: some View {
-        NavigationStack {
-            let projection = state.playback
-            VStack(alignment: .leading, spacing: 24) {
-                PlaybackTrackHeading(state: state, showsRating: true)
-                OpenedLyricsFileControls(state: state)
-                if state.selectedSource == .spotifyAppRemote && projection.isReconnecting {
-                    Text("Spotify 重连中").font(.footnote).foregroundStyle(.secondary)
-                }
-                if canShowLyrics && projection.phase == .active {
-                    lyricContent(for: projection)
-                }
-                PlaybackControlRow(state: state)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(24)
-            .navigationTitle("全屏歌词")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-                if let round = projection.round {
-                    ToolbarItem(placement: .primaryAction) {
-                        ManualLyricsTrackMenu(state: state, round: round)
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom, alignment: .trailing) {
-                if let round = projection.round, let track = projection.track {
-                    Button("搜索歌词", systemImage: "magnifyingglass") {
-                        lyricSearch = ManualLyricsSearchContext(round: round, track: track)
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.bordered)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 8)
-                }
-            }
-            .sheet(item: $lyricSearch) { context in
-                ManualLyricsSearchView(state: state, context: context)
-            }
-            .onChange(of: projection.round) { _, round in
-                if lyricSearch?.round != round { lyricSearch = nil }
-            }
-        }
-    }
-
-    private var canShowLyrics: Bool {
-        state.selectedSource != .appleMusic || (state.appleMusic.isAuthorized && !state.appleMusic.waitingForEntry)
-    }
-
-    @ViewBuilder
-    private func lyricContent(for projection: PlaybackProjection) -> some View {
-        switch projection.lyrics {
-        case .loading:
-            ProgressView("歌词加载中…")
-        case let .timeline(lyrics):
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: projection.playback?.isPlaying != true)) { context in
-                if let position = projection.effectiveLyricPosition(at: context.date),
-                   let line = lyrics.currentLine(at: position), let round = projection.round {
-                    FullScreenLyricsView(lyrics: lyrics, effectiveTime: position)
-                        .onChange(of: line, initial: true) { _, line in
-                            state.reportFullscreenLine(line, round: round, evaluatedAt: context.date)
-                        }
-                        .id(round)
-                } else if projection.playback?.position == nil {
-                    ProgressView("等待播放进度")
-                } else {
-                    Text("等待歌词开始").foregroundStyle(.secondary)
-                }
-            }
-        case let .plain(lyrics):
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("仅找到无时间轴歌词")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(verbatim: lyrics.lines.filter { !$0.isFilteredOut }.map(\.text).joined(separator: "\n"))
-                        .font(.title2.weight(.bold))
-                        .lineSpacing(10)
+    private func dashboard(image: UIImage?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if state.openedLyricsFile != nil || state.lyricsFileOpenProblem != nil {
+                    OpenedLyricsFileControls(state: state)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
                 }
-                .padding(.vertical, 12)
+                sourceBanner
+                surfacePreviews(image: image)
+                Button("打开离线歌词演示", systemImage: "music.note.list") {
+                    showsOfflinePreview = true
+                }
+                .buttonStyle(.bordered)
             }
-            .id(projection.round)
-        case .noMatch:
-            Text("未找到歌词")
-        case .instrumental:
-            Text("纯音乐，请欣赏")
-        case .failed:
-            Text("歌词加载失败")
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var miniStatus: String {
+        state.playback.phase == .idle ? "未在播放" : state.selectedSource.title
+    }
+
+    private var sourceBanner: some View {
+        let status = state.sourceStatus
+        let action = sourceAction
+        return PlaybackSourceBanner(
+            source: state.selectedSource.title, status: status.message, symbol: status.symbol,
+            actionTitle: action?.title, action: action?.run,
+            chooseSpotify: showsOnboarding ? { navigation.append(.spotify) } : nil,
+            skip: showsOnboarding ? { skippedAppleMusicOnboarding = true } : nil
+        )
+    }
+
+    private var sourceAction: (title: String, run: () -> Void)? {
+        guard !state.isSwitchingSource else { return nil }
+        switch state.selectedSource {
+        case .appleMusic:
+            switch state.appleMusic.authorization {
+            case .notDetermined where !state.appleMusic.requestingAuthorization:
+                return ("连接 Apple Music", { Task { await state.appleMusic.requestAuthorization() } })
+            case .denied:
+                return ("打开系统设置", {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                })
+            default:
+                return state.appleMusic.isAuthorized ? nil : ("连接设置", { navigation.append(.appleMusic) })
+            }
+        case .spotifyAppRemote:
+            if state.spotifyQuick.availability == .available {
+                switch state.spotifyQuick.status {
+                case .reconnecting: return ("重连 Spotify", { state.spotifyQuick.retry() })
+                case .needsAuthorization: return ("重新授权", { state.spotifyQuick.retry() })
+                default: break
+                }
+            }
+            return state.displayedTrack == nil ? ("连接设置", { navigation.append(.spotify) }) : nil
+        case .spotifyWeb:
+            if state.spotifyWeb.statusMessage != nil {
+                return ("连接设置", { navigation.append(.spotify) })
+            }
+            return nil
+        }
+    }
+
+    private var musicAppButton: some View {
+        let isApple = state.selectedSource == .appleMusic
+        return Button {
+            let appLink = isApple ? "music://" : "spotify:"
+            let webLink = isApple ? "https://music.apple.com/" : "https://open.spotify.com/"
+            if let appURL = URL(string: appLink) {
+                openURL(appURL) { opened in
+                    if !opened, let webURL = URL(string: webLink) { openURL(webURL) }
+                }
+            }
+        } label: {
+            Image(systemName: isApple ? "music.note" : "speaker.wave.2")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .background(.primary.opacity(0.08), in: .circle)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isApple ? "打开 Apple Music" : "打开 Spotify")
+    }
+
+    @ViewBuilder
+    private func surfacePreviews(image: UIImage?) -> some View {
+        let projection = state.playback
+        if let track = state.displayedTrack {
+            TimelineView(.animation(minimumInterval: 0.25, paused: scenePhase != .active || projection.playback?.isPlaying != true)) {
+                context in
+                let liveLine = projection.currentLine(at: context.date)
+                HomeSurfacePreviews(
+                    title: track.title,
+                    line: liveLine?.text ?? surfaceStatus(projection),
+                    detail: liveLine?.translations.sorted(by: { $0.key < $1.key }).first?.value,
+                    image: image, isOffline: false, activitiesEnabled: state.appleMusic.activitiesEnabled
+                )
+            }
+        } else {
+            HomeSurfacePreviews(
+                title: offlineTrack?.title ?? "Lyrika",
+                line: offlineTrack?.lyrics.currentLine(at: 0)?.text ?? "离线歌词不可用",
+                detail: offlineTrack?.lyrics.currentLine(at: 4.25)?.text,
+                image: nil, isOffline: true, activitiesEnabled: state.appleMusic.activitiesEnabled
+            )
+        }
+    }
+
+    private func surfaceStatus(_ projection: PlaybackProjection) -> String {
+        switch projection.lyrics {
+        case .loading: "正在匹配歌词"
+        case .timeline: projection.playback?.position == nil ? "等待播放进度" : "等待歌词开始"
+        case .plain: "全屏可查看纯文本歌词"
+        case .noMatch: "未找到歌词"
+        case .instrumental: "纯音乐，请欣赏"
+        case .failed: "歌词加载失败"
+        }
+    }
+}
+
+extension PlaybackSource {
+    var title: String {
+        switch self {
+        case .appleMusic: "Apple Music"
+        case .spotifyAppRemote: "Spotify 快捷模式"
+        case .spotifyWeb: "Spotify 完整模式"
+        }
+    }
+}
+
+@MainActor
+extension AppState {
+    var displayedTrack: LyricsEngineKit.MusicTrack? {
+        guard !isSwitchingSource, playback.phase == .active,
+              let track = playback.track, track.platform == selectedSource.platform else { return nil }
+        if selectedSource == .appleMusic && !appleMusic.isCurrent(track) { return nil }
+        return track
+    }
+
+    var sourceStatus: (message: String, symbol: String) {
+        if isSwitchingSource { return ("正在切换音乐源", "arrow.left.arrow.right") }
+        switch selectedSource {
+        case .appleMusic:
+            switch appleMusic.authorization {
+            case .authorized: break
+            case .notDetermined:
+                return appleMusic.requestingAuthorization
+                    ? ("正在等待授权", "hourglass")
+                    : ("连接后即可同步当前曲目", "link.badge.plus")
+            case .denied: return ("Apple Music 访问权限已关闭", "exclamationmark.circle")
+            case .restricted: return ("此设备限制了 Apple Music 访问", "exclamationmark.circle")
+            @unknown default: return ("Apple Music 权限不可用", "exclamationmark.circle")
+            }
+            if appleMusic.waitingForEntry { return ("等待 Apple Music 同步", "arrow.clockwise") }
+            if appleMusic.commandFailed { return ("Apple Music 未能完成播放操作", "exclamationmark.circle") }
+        case .spotifyAppRemote:
+            switch spotifyQuick.availability {
+            case .missingClientID: return ("此版本未配置快捷模式，请使用完整模式", "exclamationmark.circle")
+            case .spotifyNotInstalled: return ("未安装 Spotify，可使用完整模式", "exclamationmark.circle")
+            case .available: break
+            }
+            switch spotifyQuick.status {
+            case .idle: return ("Spotify 未连接", "link.badge.plus")
+            case .authorizing: return ("正在授权 Spotify", "hourglass")
+            case .connecting: return ("正在连接 Spotify", "arrow.clockwise")
+            case .reconnecting: return ("Spotify 重连中", "arrow.clockwise")
+            case .needsAuthorization: return ("需要重新授权 Spotify", "person.crop.circle.badge.exclamationmark")
+            case .connected: break
+            }
+        case .spotifyWeb:
+            if let message = spotifyWeb.statusMessage { return (message, "exclamationmark.circle") }
+        }
+
+        switch playback.phase {
+        case .coldSyncing: return ("正在同步播放状态", "arrow.clockwise")
+        case .idle: return ("未在播放", "pause.circle")
+        case .active:
+            switch playback.playback?.status {
+            case .playing: return ("正在播放", "waveform")
+            case .paused: return ("播放已暂停", "pause.circle")
+            default: return ("等待播放状态更新", "arrow.clockwise")
+            }
         }
     }
 }

@@ -1,5 +1,4 @@
 import LyrikaAppleMusic
-import LyricsEngineKit
 import MusicKit
 import SwiftUI
 import UIKit
@@ -35,22 +34,28 @@ struct AppleMusicAccessRow: View {
 }
 
 @MainActor
-struct AppleMusicSettingsView: View {
+struct PlaybackSettingsView: View {
     let state: AppState
 
     var body: some View {
         Form {
-            Section("连接音乐") {
-                AppleMusicAccessRow(source: state.appleMusic)
-                if state.selectedSource != .appleMusic {
-                    Button("使用 Apple Music", systemImage: "music.note") {
-                        Task { await state.selectPlaybackSource(.appleMusic) }
-                    }
-                    .disabled(state.isSwitchingSource)
+            FullscreenLyricsSettingsSection()
+            Section {
+                NavigationLink {
+                    AppleMusicConnectionSettingsView(state: state)
+                } label: {
+                    sourceRow("Apple Music", icon: "music.note", selected: state.selectedSource == .appleMusic,
+                              detail: state.appleMusic.isAuthorized ? "已授权" : "待连接")
                 }
-                NavigationLink("Spotify") {
+                NavigationLink {
                     SpotifyConnectionSettingsView(state: state)
+                } label: {
+                    let selected = state.selectedSource != .appleMusic
+                    sourceRow("Spotify", icon: "speaker.wave.2", selected: selected,
+                              detail: selected ? state.selectedSource.title : "选择连接方式")
                 }
+            } header: {
+                Text("连接音乐")
             }
             Section("实时活动") {
                 LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
@@ -62,8 +67,77 @@ struct AppleMusicSettingsView: View {
             }
             GlobalLyricsDelaySettingsSection(state: state)
             LyricsSearchSettingsSection(state: state)
+            Section("帮助与关于") {
+                NavigationLink("使用帮助") { PlaybackHelpView() }
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    LabeledContent("Lyrika", value: version)
+                }
+            }
         }
+        .defaultAppStorage(FullscreenLyricsPreferences.store)
         .navigationTitle("设置")
+    }
+
+    private func sourceRow(_ title: String, icon: String, selected: Bool, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .frame(width: 22)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if selected {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("当前音源")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor
+struct AppleMusicConnectionSettingsView: View {
+    let state: AppState
+
+    var body: some View {
+        Form {
+            Section("访问权限") {
+                AppleMusicAccessRow(source: state.appleMusic)
+            }
+            Section("当前音源") {
+                if state.selectedSource == .appleMusic {
+                    Label("正在使用 Apple Music", systemImage: "checkmark.circle.fill")
+                } else {
+                    Button("使用 Apple Music", systemImage: "music.note") {
+                        Task { await state.selectPlaybackSource(.appleMusic) }
+                    }
+                    .disabled(state.isSwitchingSource)
+                }
+            }
+        }
+        .navigationTitle("Apple Music")
+    }
+}
+
+struct PlaybackHelpView: View {
+    var body: some View {
+        List {
+            Section("播放与同步") {
+                Text("在已连接的音乐 App 中播放，Lyrika 会同步曲目并匹配歌词。点击首页底部的曲目信息可打开全屏歌词。")
+                Text("Spotify 快捷模式请在 Spotify 中控制播放。完整模式的播控需要 Premium。")
+            }
+            Section("载体预览") {
+                Text("首页展示实时活动、小组件和悬浮歌词窗在 App 内的预览。没有当前曲目时，卡片显示离线示例。")
+            }
+            Section("歌词搜索") {
+                Text("点击全屏页的放大镜可选择歌词版本。单曲菜单提供本地歌词、偏移和纯音乐标记。")
+            }
+        }
+        .navigationTitle("使用帮助")
     }
 }
 
@@ -96,71 +170,6 @@ struct LiveActivityPermissionRow: View {
             Button("打开系统设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
-        }
-    }
-}
-
-@MainActor
-struct AppleMusicControls: View {
-    let source: AppleMusicPlayback
-    let playback: PlaybackState
-    let track: LyricsEngineKit.MusicTrack
-
-    var body: some View {
-        HStack(spacing: 24) {
-            control("上一首", icon: "backward.fill", command: .previous)
-            control(
-                playback.isPlaying ? "暂停" : "播放",
-                icon: playback.isPlaying ? "pause.fill" : "play.fill", command: .togglePlayback
-            )
-            .disabled(playback.status != .playing && playback.status != .paused)
-            control("下一首", icon: "forward.fill", command: .next)
-        }
-        .buttonStyle(.borderless)
-        .disabled(source.runningCommand)
-        if source.commandFailed {
-            Text("Apple Music 未能完成播放操作。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func control(_ title: String, icon: String, command: AppleMusicPlayback.Command) -> some View {
-        Button {
-            Task { await source.run(command, for: track) }
-        } label: {
-            Label(title, systemImage: icon).labelStyle(.iconOnly)
-                .frame(minWidth: 44, minHeight: 44)
-        }
-    }
-}
-
-struct PlaybackArtwork: View {
-    let url: URL?
-    let localImage: UIImage?
-
-    var body: some View {
-        Group {
-            if let localImage {
-                Image(uiImage: localImage).resizable().scaledToFill()
-            } else if let url {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    placeholder
-                }
-            } else {
-                placeholder
-            }
-        }
-        .frame(width: 52, height: 52)
-        .clipShape(.rect(cornerRadius: 8))
-        .accessibilityHidden(true)
-    }
-
-    private var placeholder: some View {
-        Color.secondary.opacity(0.12).overlay {
-            Image(systemName: "music.note").foregroundStyle(.secondary)
         }
     }
 }
