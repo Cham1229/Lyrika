@@ -30,6 +30,10 @@ targets:
       path: Targets/LyrikaApp/Info.plist
       properties:
         CFBundleDisplayName: Lyrika
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.lyrika.spotify-web
+            CFBundleURLSchemes: [lyrika-spotify-web]
         LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
         ITSAppUsesNonExemptEncryption: false
         NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
@@ -48,7 +52,7 @@ targets:
     dependencies:
       - package: LyricsEngineKit
       - package: LyrikaPlatformKit
-        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSnapshotWriter]
+        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSpotifyWeb, LyrikaSnapshotWriter]
       - target: LyrikaWidgetExtension
         embed: true
 
