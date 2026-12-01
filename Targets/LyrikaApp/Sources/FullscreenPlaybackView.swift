@@ -10,6 +10,10 @@ struct FullscreenPlaybackView: View {
     @State private var lyricSearch: ManualLyricsSearchContext?
     private var preferences = FullscreenLyricsPreferences()
 
+    init(state: AppState) {
+        self.state = state
+    }
+
     var body: some View {
         let projection = state.playback
         let track = state.displayedTrack
