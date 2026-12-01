@@ -40,8 +40,7 @@ jobs:
           echo "Starting iPhone 16 on iOS $sdk"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance light
-          xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi \
-            --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$device" override --time '9:41'
           app="$RUNNER_TEMP/LyrikaSimulator/Build/Products/Debug-iphonesimulator/Lyrika.app"
           xcrun simctl install "$device" "$app"
           bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
