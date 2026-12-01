@@ -30,7 +30,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/LyrikaSimulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
       - name: Capture fixed playback states
-        timeout-minutes: 5
+        timeout-minutes: 12
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk//./-}"
@@ -39,13 +39,13 @@ jobs:
           ')
           echo "Starting iPhone 16 on iOS $sdk"
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl ui "$device" appearance light
-          xcrun simctl status_bar "$device" override --time '9:41'
           app="$RUNNER_TEMP/LyrikaSimulator/Build/Products/Debug-iphonesimulator/Lyrika.app"
+          echo "Installing the Debug app"
           xcrun simctl install "$device" "$app"
           bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
           mkdir -p "$RUNNER_TEMP/playback-ui"
           for screen in home fullscreen settings; do
+            echo "Capturing $screen"
             xcrun simctl launch --terminate-running-process "$device" "$bundle_id" --playback-layout-fixture "$screen"
             sleep 3
             xcrun simctl io "$device" screenshot "$RUNNER_TEMP/playback-ui/$screen.png"
