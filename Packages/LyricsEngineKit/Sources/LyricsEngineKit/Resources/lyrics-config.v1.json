@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "configRevision": 1,
+  "minAppVersion": "0.1.0",
+  "updatedAt": "2026-12-01T00:00:00Z",
+  "amll": {
+    "enabled": true,
+    "timeoutMS": 1200,
+    "baseURLs": [
+      "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main",
+      "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main"
+    ]
+  },
+  "providers": [
+    {
+      "id": "netease",
+      "enabled": true,
+      "priority": 10,
+      "preferAliasedQuery": true,
+      "timeoutMS": 2200,
+      "maxCandidates": 5
+    },
+    {
+      "id": "qq_music",
+      "enabled": true,
+      "priority": 20,
+      "preferAliasedQuery": true,
+      "timeoutMS": 2200,
+      "maxCandidates": 5
+    },
+    {
+      "id": "kugou",
+      "enabled": true,
+      "priority": 30,
+      "preferAliasedQuery": true,
+      "timeoutMS": 2200,
+      "maxCandidates": 5
+    },
+    {
+      "id": "lrclib",
+      "enabled": true,
+      "priority": 40,
+      "preferAliasedQuery": false,
+      "timeoutMS": 2000,
+      "maxCandidates": 5
+    }
+  ],
+  "orchestration": {
+    "graceWindowMS": 300,
+    "hardTimeoutMS": 2500,
+    "earlyAcceptMinScore": 0.92,
+    "requireWordAndTransForInstantWin": true
+  },
+  "circuitBreaker": {
+    "failureThreshold": 3,
+    "initialCooldownSeconds": 300,
+    "maxCooldownSeconds": 1800
+  },
+  "scoring": {
+    "strictMinScore": 0.85,
+    "strictMinTitleScore": 0.8,
+    "fuzzyMinScore": 0.62,
+    "fuzzyMinTitleScore": 0.55,
+    "wordByWordBonus": 0.12,
+    "translationBonus": 0.1
+  },
+  "filter": {
+    "enabledByDefault": true,
+    "patterns": [
+      "^(by|title|song|album|artist|singer|lyrics?|at|op|sp|producer|house|a&r|violin|viola|cello|studio|string)s?\\s*[:：∶]",
+      "^(publisher|session|technician|pub|keyboard|guitar|gtrs|bass|drums|synths?|vocal|arrangement|editing|engineer|synthesizer|programming|mixing|mastering)s?\\s*[:：∶]",
+      "^(作词|作曲|编曲|演唱|制作|制作人|歌词|翻译|词|曲|编程|混音|母带|录音|和声|监制|出品|统筹)\\s*[:：∶]",
+      "\\b\\w+(\\.\\w+){2,}\\b"
+    ]
+  },
+  "singerAliases": {
+    "Jay Chou": {
+      "canonicalArtist": "周杰伦",
+      "tracks": {
+        "Blue and White Porcelain": "青花瓷",
+        "Sunny Day": "晴天",
+        "Nocturne": "夜曲"
+      }
+    }
+  },
+  "featureFlags": {
+    "enablePlainLyricsFallback": true,
+    "enableErrorReporting": false
+  }
+}
