@@ -106,7 +106,7 @@ final class RemoteConfigTests: XCTestCase {
         providers[0]["optionalV1ProviderField"] = true
         providers.append(providers[1].merging(["id": "future_provider"]) { _, new in new })
         candidate["providers"] = providers
-        candidate["filter"] = ["enabledByDefault": true, "patterns": ["/^Credit:"]]
+        candidate["filter"] = ["enabledByDefault": true, "patterns": ["/^Credit:", "/^Producer:/gi", #"/^site\/"#]]
         candidate["singerAliases"] = [
             "Example Artist": ["canonicalArtist": "示例歌手", "tracks": ["Example": "示例"]],
         ]
@@ -116,7 +116,7 @@ final class RemoteConfigTests: XCTestCase {
         let policy = repository.snapshot()
         XCTAssertEqual(policy.configRevision, 2)
         XCTAssertEqual(policy.providers.last?.id, "future_provider")
-        XCTAssertEqual(policy.filter.patterns, ["^Credit:"])
+        XCTAssertEqual(policy.filter.patterns, ["^Credit:", "^Producer:", #"^site\/"#])
         XCTAssertEqual(policy.singerAliases["Example Artist"]?.tracks["Example"], "示例")
         XCTAssertEqual(policy.singerAliases["Jay Chou"]?.tracks["Sunny Day"], "晴天")
     }
