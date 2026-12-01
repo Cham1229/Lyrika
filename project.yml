@@ -40,6 +40,9 @@ targets:
           - CFBundleTypeRole: Editor
             CFBundleURLName: com.lyrika.spotify-sdk
             CFBundleURLSchemes: [lyrika-spotify-sdk]
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.lyrika.spotify-web
+            CFBundleURLSchemes: [lyrika-spotify-web]
         ITSAppUsesNonExemptEncryption: false
         NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
         NSSupportsLiveActivities: true
@@ -58,7 +61,7 @@ targets:
     dependencies:
       - package: LyricsEngineKit
       - package: LyrikaPlatformKit
-        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSpotifyAppRemote, LyrikaSnapshotWriter]
+        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSpotifyAppRemote, LyrikaSpotifyWeb, LyrikaSnapshotWriter]
       - package: SpotifyiOS
         product: SpotifyiOS
       - target: LyrikaWidgetExtension
