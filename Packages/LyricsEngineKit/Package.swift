@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.iOS(.v17)],
     products: [.library(name: "LyricsEngineKit", targets: ["LyricsEngineKit"])],
     targets: [
-        .target(name: "LyricsEngineKit", resources: [.copy("Resources/lyrics-config.v1.json")]),
+        .systemLibrary(name: "CZlib"),
+        .target(name: "LyricsEngineKit", dependencies: ["CZlib"], resources: [.copy("Resources/lyrics-config.v1.json")]),
         .testTarget(
             name: "LyricsEngineKitTests",
             dependencies: ["LyricsEngineKit"],
