@@ -193,6 +193,33 @@ final class PlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(trace.map(\.timestampMilliseconds), [100_000, 100_125, 100_125, 100_125, 100_125, 100_375])
     }
 
+    func testPlainLyricsAreAvailableWithoutProgressAndDoNotReportTimedRendering() async throws {
+        let (events, output) = AsyncStream<PlaybackTimingEvent>.makeStream()
+        let coordinator = PlaybackCoordinator(log: { output.yield($0) })
+        let connection = await coordinator.connection
+        let now = Date(timeIntervalSince1970: 1)
+        await coordinator.receive(observation("A", at: 1, position: .nan), from: connection)
+        let loading = await coordinator.projection
+        let round = try XCTUnwrap(loading.round)
+        let line = LyricsLine(index: 0, startTime: 0, text: "Static verse")
+        let lyrics = Lyrics(format: .plain, lines: [line], metadata: LyricsMetadata(provider: .lrclib))
+
+        await coordinator.applyLyrics(.plain(lyrics), for: round)
+        let active = await coordinator.projection
+        XCTAssertEqual(active.lyrics, .plain(lyrics))
+        XCTAssertNil(active.currentLine(at: now))
+
+        let progressAt = Date(timeIntervalSince1970: 2)
+        await coordinator.receive(observation("A", at: 2), from: connection)
+        let withProgress = await coordinator.projection
+        XCTAssertNil(withProgress.currentLine(at: progressAt))
+        await coordinator.recordFullscreenRender(line, for: round, evaluatedAt: progressAt)
+        output.finish()
+        var trace: [PlaybackTimingEvent.Kind] = []
+        for await event in events { trace.append(event.kind) }
+        XCTAssertEqual(trace, [.trackConfirmed])
+    }
+
     private func observation(
         _ title: String, at time: TimeInterval, platform: MusicPlatform = .appleMusic,
         rawID: String? = nil, position: TimeInterval = 2, source: PlaybackSampleSource? = nil

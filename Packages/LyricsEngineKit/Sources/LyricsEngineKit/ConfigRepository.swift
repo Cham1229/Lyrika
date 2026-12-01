@@ -80,7 +80,7 @@ public actor ConfigRefresher {
     )
 }
 
-private final class HTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class HTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -93,7 +93,7 @@ private final class HTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 extension URL {
-    fileprivate var isHTTPS: Bool {
+    var isHTTPS: Bool {
         scheme?.lowercased() == "https" && host?.isEmpty == false
     }
 }
