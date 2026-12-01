@@ -111,7 +111,12 @@ public actor LyricsSearchEngine {
             }
         }
         guard !Task.isCancelled else { return .noMatch }
-        if let best { return .timeline(best.lyrics) }
+        if let best {
+            if let source = active[best.source] {
+                breakers[best.source]?.end(source.permit, outcome: .healthy, at: now(), policy: config.circuitBreaker)
+            }
+            return .timeline(best.lyrics)
+        }
         if instrumental { return .instrumental }
         return anyFailure && !anyHealthy ? .failed : .noMatch
     }

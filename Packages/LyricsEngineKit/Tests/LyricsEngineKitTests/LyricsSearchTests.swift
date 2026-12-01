@@ -178,6 +178,31 @@ final class LyricsSearchTests: XCTestCase {
         XCTAssertEqual(asked, ["1", "2", "3", "4", "5", "6", "8", "10", "11"])
     }
 
+    func testAdoptingAHalfOpenSourceWithNoGraceClosesItsCircuit() async throws {
+        let clock = TestWallClock()
+        let repository = try temporaryRepository()
+        try await publishPolicy(to: repository, data: policyData(failureThreshold: 2, graceWindow: 0))
+        let source = FakeSource(id: .netease) { query, _, _ in
+            if ["1", "2", "4"].contains(query.track.stableKey?.rawExternalIDForAMLL) {
+                throw LyricsProviderError.httpStatus(429)
+            }
+            return [candidate(source: .netease, title: "Song", artist: "Artist", line: "Recovered")]
+        }
+        let coordinator = try makeCoordinator([source], repository: repository, now: { clock.now })
+        for step in 1...2 {
+            let result = await play(coordinator, id: "\(step)", at: Double(step))
+            XCTAssertEqual(result.lyrics, .failed)
+        }
+
+        clock.advance(by: 300)
+        let recovery = await play(coordinator, id: "3", at: 3)
+        XCTAssertEqual(recovery.currentLine(at: Date(timeIntervalSince1970: 3))?.text, "Recovered")
+        let isolatedFailure = await play(coordinator, id: "4", at: 4)
+        XCTAssertEqual(isolatedFailure.lyrics, .failed)
+        let next = await play(coordinator, id: "5", at: 5)
+        XCTAssertEqual(next.currentLine(at: Date(timeIntervalSince1970: 5))?.text, "Recovered")
+    }
+
     func testHardDeadlineExitsWithoutOpeningALongerBudgetSource() async throws {
         let repository = try temporaryRepository()
         try await publishPolicy(to: repository, data: policyData(sourceTimeout: 4_000, hardTimeout: 800, failureThreshold: 1))
@@ -249,12 +274,17 @@ final class LyricsSearchTests: XCTestCase {
     }
 
     private func policyData(
-        sourceTimeout: Int? = nil, hardTimeout: Int? = nil, failureThreshold: Int? = nil,
+        sourceTimeout: Int? = nil, hardTimeout: Int? = nil, failureThreshold: Int? = nil, graceWindow: Int? = nil,
         aliases: [String: Any]? = nil
     ) throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "remote-policy", withExtension: "json"))
         let fixture = try Data(contentsOf: url)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture) as? [String: Any])
+        if let graceWindow {
+            var orchestration = try XCTUnwrap(object["orchestration"] as? [String: Any])
+            orchestration["graceWindowMS"] = graceWindow
+            object["orchestration"] = orchestration
+        }
         if let sourceTimeout {
             var providers = try XCTUnwrap(object["providers"] as? [[String: Any]])
             let index = try XCTUnwrap(providers.firstIndex { $0["id"] as? String == "netease" })
