@@ -7,6 +7,7 @@ struct OfflineLyricsView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var position: TimeInterval = 0
+    @State private var showsAMLLDemo = false
     @State private var playbackAnchor: ContinuousClock.Instant? = nil
     private let clock = ContinuousClock()
 
@@ -43,6 +44,12 @@ struct OfflineLyricsView: View {
                 }
             }
             .navigationTitle("Lyrika")
+            .toolbar {
+                Button("AMLL 逐字演示") { showsAMLLDemo = true }
+            }
+        }
+        .fullScreenCover(isPresented: $showsAMLLDemo) {
+            AMLLLyricsDemoView()
         }
         .task(id: isPlaying) {
             await advancePlayback()
