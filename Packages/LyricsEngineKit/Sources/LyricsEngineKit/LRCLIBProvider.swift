@@ -64,17 +64,17 @@ public struct LRCLIBProvider: Sendable {
         let (data, response) = try await request(path: "/api/search", query: query, timeoutMS: settings.timeoutMS)
         guard response.statusCode == 200 else { return .noMatch }
 
-        let matcher = LRCLIBSearchMatcher(
+        let scorer = LyricsQualityScorer(
             titles: [title, aliasedTitle].compactMap { $0 },
             artists: [artist, alias?.canonicalArtist].compactMap { $0 },
             duration: duration,
-            thresholds: config.scoring,
-            fuzzyMatch: fuzzyMatch
+            fuzzyMatch: fuzzyMatch,
+            policy: config.scoring
         )
         let records = try JSONDecoder().decode([Record].self, from: data)
         let candidates = records.compactMap { record -> (record: Record, score: Double)? in
             guard let title = record.title, let artist = record.artistName,
-                  let score = matcher.score(title: title, artist: artist, duration: record.duration) else {
+                  let score = scorer.match(title: title, artist: artist, duration: record.duration) else {
                 return nil
             }
             return (record, score)

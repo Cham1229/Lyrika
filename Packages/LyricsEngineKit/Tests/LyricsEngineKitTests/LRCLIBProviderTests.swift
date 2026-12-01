@@ -146,7 +146,8 @@ final class LRCLIBProviderTests: XCTestCase {
                 return try Self.response(to: request, body: #"""
                 [
                   {"trackName":"Signal","artistName":"Harbor","syncedLyrics":"[00:01]  "},
-                  {"trackName":"Unrelated","artistName":"Harbor","syncedLyrics":"[00:01] Unrelated verse"}
+                  {"trackName":"Unrelated","artistName":"Harbor","syncedLyrics":"[00:01] Unrelated verse"},
+                  {"trackName":"Signal (Live)","artistName":"Harbor","duration":125,"syncedLyrics":"[00:01] Live verse"}
                 ]
                 """#)
             default:
