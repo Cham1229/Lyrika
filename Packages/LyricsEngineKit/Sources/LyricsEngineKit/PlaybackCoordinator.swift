@@ -33,7 +33,7 @@ public struct PlaybackRound: Hashable, Sendable {
     fileprivate let connectionID: UUID
 }
 
-public enum LyricPresentation: Equatable, Sendable {
+public enum LyricPresentation: Codable, Equatable, Sendable {
     case loading
     case timeline(Lyrics)
     case noMatch
@@ -55,7 +55,7 @@ public struct PlaybackTimingEvent: Equatable, Sendable {
 }
 
 public struct PlaybackProjection: Equatable, Sendable {
-    public enum Phase: Equatable, Sendable {
+    public enum Phase: String, Codable, Sendable {
         case coldSyncing
         case idle
         case active
@@ -66,6 +66,8 @@ public struct PlaybackProjection: Equatable, Sendable {
     public fileprivate(set) var playback: PlaybackState?
     public fileprivate(set) var round: PlaybackRound?
     public fileprivate(set) var lyrics: LyricPresentation = .loading
+    public fileprivate(set) var generation: UInt64 = 0
+    public fileprivate(set) var revision: UInt64 = 0
 
     public init() {}
 
@@ -86,6 +88,7 @@ public actor PlaybackCoordinator {
     public private(set) var projection = PlaybackProjection()
     private var subscribers: [UUID: AsyncStream<PlaybackProjection>.Continuation] = [:]
     private var playbackGeneration: UInt64 = 0
+    private var projectionRevision: UInt64 = 0
     private var lastObservationAt: Date?
     private var sourceTask: Task<Void, Never>?
     private var lookupTask: Task<Void, Never>?
@@ -260,12 +263,16 @@ public actor PlaybackCoordinator {
     }
 
     private func setIdle() {
+        if projection.phase != .idle { playbackGeneration += 1 }
         clearLyrics(withdrawal: projection.round)
         projection = PlaybackProjection()
         projection.phase = .idle
     }
 
     private func publish() {
+        projectionRevision += 1
+        projection.generation = playbackGeneration
+        projection.revision = projectionRevision
         for continuation in subscribers.values {
             continuation.yield(projection)
         }

@@ -17,3 +17,5 @@ jobs:
         run: |
           swift --version
           swift test --package-path Packages/LyricsEngineKit
+      - name: Test shared playback snapshots
+        run: swift test --package-path Packages/LyrikaPlatformKit

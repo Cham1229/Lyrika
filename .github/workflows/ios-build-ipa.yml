@@ -30,6 +30,11 @@ jobs:
           xcodebuild -version
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
+          for entitlements in Targets/LyrikaApp/Lyrika.entitlements Targets/LyrikaWidgetExtension/LyrikaWidgetExtension.entitlements; do
+            plutil -lint "$entitlements"
+            group=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$entitlements")
+            test "$group" = '$(LYRIKA_APP_GROUP_ID)'
+          done
       - name: Archive app and widget for iOS devices
         run: |
           xcodebuild archive \
@@ -55,6 +60,10 @@ jobs:
           app_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
           widget_id=$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")
           test "$widget_id" = "$app_id.widget"
+          app_group=$(plutil -extract LYRIKA_APP_GROUP_ID raw "$app/Info.plist")
+          widget_group=$(plutil -extract LYRIKA_APP_GROUP_ID raw "$widget/Info.plist")
+          [[ "$app_group" == group.?* ]]
+          test "$widget_group" = "$app_group"
           test -f "$app/OfflineDemo.lrc"
           config="Packages/LyricsEngineKit/Sources/LyricsEngineKit/Resources/lyrics-config.v1.json"
           app_config=$(find "$app" -path "$app/PlugIns" -prune -o -type f -name 'lyrics-config.v1.json' -print)

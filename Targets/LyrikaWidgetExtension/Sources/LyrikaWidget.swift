@@ -1,36 +1,86 @@
+import LyrikaPlatformKit
+import OSLog
 import SwiftUI
+import UIKit
 import WidgetKit
 
 private struct LyrikaEntry: TimelineEntry {
     let date: Date
+    let snapshot: CurrentPlaybackSnapshot?
 }
 
 private struct LyrikaTimelineProvider: TimelineProvider {
+    private let logger = Logger(subsystem: "com.lyrika.app", category: "app-group")
+
     func placeholder(in context: Context) -> LyrikaEntry {
-        LyrikaEntry(date: .now)
+        LyrikaEntry(date: .now, snapshot: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (LyrikaEntry) -> Void) {
-        completion(placeholder(in: context))
+        completion(context.isPreview ? placeholder(in: context) : currentEntry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<LyrikaEntry>) -> Void) {
-        completion(Timeline(entries: [placeholder(in: context)], policy: .never))
+        completion(Timeline(entries: [currentEntry()], policy: .never))
+    }
+
+    private func currentEntry() -> LyrikaEntry {
+        let date = Date()
+        do {
+            let snapshot = try CurrentPlaybackSnapshotReader().read()
+            if let snapshot {
+                let hasLine = snapshot.currentLine(at: date) != nil
+                logger.info("event=snapshot_read id=\(snapshot.id.uuidString, privacy: .public) generation=\(snapshot.playbackGeneration) phase=\(snapshot.phase.rawValue, privacy: .public) lyric=\(hasLine) artwork=\(snapshot.artworkJPEG != nil)")
+            } else {
+                logger.info("event=snapshot_missing")
+            }
+            return LyrikaEntry(date: date, snapshot: snapshot)
+        } catch {
+            let problem = error as NSError
+            logger.error("event=snapshot_read_failed domain=\(problem.domain, privacy: .public) code=\(problem.code)")
+            return LyrikaEntry(date: date, snapshot: nil)
+        }
     }
 }
 
 @main
 struct LyrikaWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "LyrikaWidget", provider: LyrikaTimelineProvider()) { _ in
+        StaticConfiguration(kind: "LyrikaWidget", provider: LyrikaTimelineProvider()) { entry in
             VStack(alignment: .leading) {
-                Text("Lyrika").font(.headline)
-                Text("打开 App 查看离线歌词").font(.subheadline)
+                if let snapshot = entry.snapshot, let track = snapshot.track {
+                    HStack {
+                        if let jpeg = snapshot.artworkJPEG, let image = UIImage(data: jpeg) {
+                            Image(uiImage: image)
+                                .resizable().scaledToFit().frame(width: 32, height: 32)
+                                .clipShape(.rect(cornerRadius: 6))
+                        }
+                        VStack(alignment: .leading) {
+                            Text(track.title).font(.headline).lineLimit(1)
+                            Text(track.artist).font(.caption).lineLimit(1)
+                        }
+                    }
+                    if let line = snapshot.currentLine(at: entry.date) {
+                        Text(line.text).font(.subheadline).lineLimit(3)
+                    } else {
+                        switch snapshot.lyrics {
+                        case .loading: Text("歌词加载中")
+                        case .timeline: Text("等待歌词开始")
+                        case .noMatch: Text("未找到歌词")
+                        case .instrumental: Text("纯音乐")
+                        case .failed: Text("歌词加载失败")
+                        }
+                    }
+                } else {
+                    Text("Lyrika").font(.headline)
+                    Text(entry.snapshot?.phase == .idle ? "未在播放" : "打开 Lyrika 同步歌词")
+                        .font(.subheadline)
+                }
             }
             .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Lyrika")
-        .description("打开 Lyrika 离线演示。")
+        .description("查看当前曲目与歌词。")
         .supportedFamilies([.systemSmall])
     }
 }

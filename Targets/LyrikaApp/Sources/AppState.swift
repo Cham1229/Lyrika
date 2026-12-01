@@ -6,10 +6,12 @@ import LyricsEngineKit
 @Observable
 final class AppState {
     private let coordinator: PlaybackCoordinator
+    private let snapshotPublication: PlaybackSnapshotPublication
     private(set) var playback = PlaybackProjection()
 
     init(coordinator: PlaybackCoordinator) {
         self.coordinator = coordinator
+        snapshotPublication = PlaybackSnapshotPublication(coordinator: coordinator)
     }
 
     func observePlayback() async {

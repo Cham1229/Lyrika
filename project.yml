@@ -7,6 +7,8 @@ options:
 packages:
   LyricsEngineKit:
     path: Packages/LyricsEngineKit
+  LyrikaPlatformKit:
+    path: Packages/LyrikaPlatformKit
 
 settings:
   base:
@@ -14,6 +16,7 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
+    LYRIKA_APP_GROUP_ID: group.com.lyrika.app
 
 targets:
   Lyrika:
@@ -27,8 +30,14 @@ targets:
       path: Targets/LyrikaApp/Info.plist
       properties:
         CFBundleDisplayName: Lyrika
+        LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+    entitlements:
+      path: Targets/LyrikaApp/Lyrika.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(LYRIKA_APP_GROUP_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app
@@ -36,6 +45,8 @@ targets:
         SKIP_INSTALL: "NO"
     dependencies:
       - package: LyricsEngineKit
+      - package: LyrikaPlatformKit
+        products: [LyrikaPlatformKit, LyrikaSnapshotWriter]
       - target: LyrikaWidgetExtension
         embed: true
 
@@ -50,8 +61,14 @@ targets:
       path: Targets/LyrikaWidgetExtension/Info.plist
       properties:
         CFBundleDisplayName: Lyrika Widget
+        LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Targets/LyrikaWidgetExtension/LyrikaWidgetExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(LYRIKA_APP_GROUP_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app.widget
@@ -59,6 +76,8 @@ targets:
         SKIP_INSTALL: "YES"
     dependencies:
       - package: LyricsEngineKit
+      - package: LyrikaPlatformKit
+        product: LyrikaPlatformKit
 
 schemes:
   Lyrika:
