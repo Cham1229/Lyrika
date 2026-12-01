@@ -60,6 +60,7 @@ struct AppleMusicSettingsView: View {
                     CustomHTTPProviderSettingsView()
                 }
             }
+            GlobalLyricsDelaySettingsSection(state: state)
             LyricsSearchSettingsSection(state: state)
         }
         .navigationTitle("设置")

@@ -166,6 +166,7 @@ private struct ResolveCandidate: Decodable {
     private static func parse(_ format: String, _ content: String, filter: LyricsLineFilter) -> Lyrics? {
         switch LyricsFormat(rawValue: format) {
         case .lrc: return LRCParser.parse(content)
+        case .lrcx: return LRCXParser.parse(content)
         case .ttml: return try? TTMLParser.parse(Data(content.utf8))
         case .yrc: return Lyrics(format: .yrc, lines: YRCParser.parse(content))
         case .qrc:
@@ -181,7 +182,7 @@ private struct ResolveCandidate: Decodable {
                     LyricsLine(index: index, startTime: 0, text: String(line))
                 }
             return Lyrics(format: .plain, lines: lines)
-        case .none, .lrcx: return nil
+        case .none: return nil
         }
     }
 

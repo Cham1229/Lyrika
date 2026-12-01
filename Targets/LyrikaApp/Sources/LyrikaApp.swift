@@ -37,10 +37,13 @@ struct LyrikaApp: App {
         let coordinator = PlaybackCoordinator(
             lookup: fallbackLookup,
             lyricsDirectory: AppGroupResolver.current.directory,
-            fuzzyMatch: LyricsMatchingPreference.enabled,
+            sharedLyricsDirectory: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+            fuzzyMatch: LyricsPlaybackPreferences.fuzzyMatch,
+            globalDelayMS: LyricsPlaybackPreferences.globalDelayMS,
             searchEngine: engine,
             customHTTPProvider: { CustomHTTPSettingsStore.configuredProvider() },
-            persistFuzzyMatch: { LyricsMatchingPreference.save($0) },
+            persistFuzzyMatch: { LyricsPlaybackPreferences.saveFuzzyMatch($0) },
+            persistGlobalDelayMS: { LyricsPlaybackPreferences.saveGlobalDelayMS($0) },
             log: { event in
                 playbackLogger.info(
                     "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
@@ -56,7 +59,11 @@ struct LyrikaApp: App {
                 .task { await state.observePlayback() }
                 .task { await state.startPlayback() }
                 .onOpenURL { url in
-                    _ = state.spotifyQuick.handleOpenURL(url)
+                    if url.isFileURL {
+                        Task { await state.openLyricsFile(url) }
+                    } else {
+                        _ = state.spotifyQuick.handleOpenURL(url)
+                    }
                 }
                 .task(id: scenePhase) {
                     if scenePhase == .active { await refreshLyricsPolicy() }

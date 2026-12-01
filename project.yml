@@ -43,6 +43,30 @@ targets:
           - CFBundleTypeRole: Editor
             CFBundleURLName: com.lyrika.spotify-web
             CFBundleURLSchemes: [lyrika-spotify-web]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Synchronized Lyrics
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.lyrika.lyrics.lrc, com.lyrika.lyrics.lrcx, com.lyrika.lyrics.ttml]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.lyrika.lyrics.lrc
+            UTTypeDescription: LRC Lyrics
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [lrc]
+          - UTTypeIdentifier: com.lyrika.lyrics.lrcx
+            UTTypeDescription: LRCX Lyrics
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [lrcx]
+          - UTTypeIdentifier: com.lyrika.lyrics.ttml
+            UTTypeDescription: Timed Text Markup Language
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [ttml]
+              public.mime-type: [application/ttml+xml]
         ITSAppUsesNonExemptEncryption: false
         NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
         NSSupportsLiveActivities: true

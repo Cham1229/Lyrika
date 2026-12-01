@@ -84,6 +84,121 @@ final class ManualLyricsPlaybackTests: XCTestCase {
         XCTAssertEqual(resolved.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "Live")
     }
 
+    func testExpandedLocalLRCGroupsNearbyTranslations() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PlaybackCoordinator(lyricsDirectory: directory)
+        let round = try await play("A", in: coordinator)
+        let bytes = Data("""
+            [ti:Title]
+            [ar:Artist]
+            [al:Album]
+            [offset:+120]
+            [00:03][00:01.00]原詞
+            [00:01.050][00:03.02]Translation
+            [00:05.000]Last
+            """.utf8)
+        try await coordinator.importLocalLyrics(bytes, named: "Song.lrc", for: round)
+        guard case let .timeline(lyrics) = await coordinator.projection.lyrics else {
+            return XCTFail("Expected a local lyric timeline")
+        }
+        XCTAssertEqual(lyrics.lines.map(\.startTime), [1, 3, 5])
+        XCTAssertEqual(lyrics.lines.map { $0.translations["default"] }, ["Translation", "Translation", nil])
+        XCTAssertEqual(lyrics.lrcOffsetMS, 120)
+        XCTAssertEqual(lyrics.metadata.title, "Title")
+        XCTAssertEqual(lyrics.metadata.artist, "Artist")
+        XCTAssertEqual(lyrics.metadata.album, "Album")
+    }
+
+    func testSharedFilesReloadAcrossAllFormatsAndSurviveReopening() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shared = directory.appendingPathComponent("Documents", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        func makeCoordinator() -> PlaybackCoordinator {
+            PlaybackCoordinator(lyricsDirectory: directory, sharedLyricsDirectory: shared)
+        }
+        let fixtures: [(LyricsFormat, (String) -> String)] = [
+            (.lrc, { "[00:00.50][00:02.00]\($0)\n[00:00.50][00:02.00]Translation" }),
+            (.lrcx, { "[00:00.50][00:02.00]<0,0>\($0)\n[00:00.50][00:02.00][tr:en]Translation" }),
+            (.ttml, { """
+                <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                <body><div><p begin="0.5s" end="1.5s"><span begin="0.5s" end="1s">\($0)</span>
+                <span ttm:role="x-translation" xml:lang="en">Translation</span></p></div></body></tt>
+                """ })
+        ]
+        for (format, fixture) in fixtures {
+            let name = "Song.\(format.rawValue)"
+            let url = shared.appendingPathComponent(name)
+            let imported = Data(fixture("Original").utf8)
+            try imported.write(to: url)
+            let coordinator = makeCoordinator()
+            let round = try await play(name, in: coordinator)
+            try await coordinator.importLocalLyrics(imported, named: name, for: round)
+            var live = await coordinator.projection
+            XCTAssertEqual(live.currentLine(at: .distantPast)?.text, "Original")
+            XCTAssertEqual(live.currentLine(at: .distantPast)?.translations.values.first, "Translation")
+            try await coordinator.adjustTrackOffset(by: 0.5, for: round)
+
+            try Data(fixture("Updated").utf8).write(to: url, options: .atomic)
+            try await coordinator.refreshLocalLyrics(for: round)
+            live = await coordinator.projection
+            XCTAssertEqual(live.trackOffsetSeconds, 0.5)
+            XCTAssertEqual(live.currentLine(at: .distantPast)?.text, "Updated")
+
+            try Data("Invalid replacement".utf8).write(to: url, options: .atomic)
+            do {
+                try await coordinator.refreshLocalLyrics(for: round)
+                XCTFail("Invalid shared replacements should be rejected")
+            } catch ManualLyricsError.invalidLyrics {}
+            let reopened = makeCoordinator()
+            _ = try await play(name, in: reopened)
+            let restored = await reopened.projection
+            guard case let .timeline(lyrics) = restored.lyrics else { return XCTFail("Expected saved lyrics") }
+            XCTAssertEqual(lyrics.format, format)
+            XCTAssertEqual(lyrics.lines.count, format == .ttml ? 1 : 2)
+            XCTAssertEqual(restored.currentLine(at: .distantPast)?.text, "Updated")
+            XCTAssertEqual(restored.trackOffsetSeconds, 0.5)
+        }
+    }
+
+    func testExportAndRebindPreserveDisplayTimeWithBothOffsets() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PlaybackCoordinator(lyricsDirectory: directory)
+        let round = try await play("A", in: coordinator, playing: true)
+        let original = Data("""
+            [offset:+121]
+            [00:01.621]原詞
+            [00:01.621]Translation
+            [00:04.621]Next
+            """.utf8)
+        try await coordinator.importLocalLyrics(original, named: "Original.lrc", for: round)
+        await coordinator.setGlobalDelayMS(250)
+        try await coordinator.adjustTrackOffset(by: 0.5, for: round)
+        let before = await coordinator.projection
+        XCTAssertEqual(before.globalDelayMS, 250)
+        XCTAssertEqual(before.trackOffsetSeconds, 0.5)
+
+        let exported = try await coordinator.exportCurrentLyrics(for: round)
+        let content = try XCTUnwrap(String(data: exported, encoding: .utf8))
+        XCTAssertTrue(content.contains("[00:01.000]原詞"))
+        XCTAssertTrue(content.contains("[00:04.000]Next"))
+        XCTAssertFalse(content.contains("[offset:"))
+
+        try await coordinator.importLocalLyrics(exported, named: "Export.lrc", for: round)
+        let after = await coordinator.projection
+        XCTAssertEqual(after.trackOffsetSeconds, 0)
+        XCTAssertEqual(after.globalDelayMS, 250)
+        let samples: [(TimeInterval, String?)] = [(1, "原詞"), (3.999, "原詞"), (4.001, "Next")]
+        for (timestamp, expected) in samples {
+            let date = Date(timeIntervalSince1970: timestamp)
+            XCTAssertEqual(before.currentLine(at: date)?.text, expected)
+            XCTAssertEqual(after.currentLine(at: date)?.text, expected)
+            XCTAssertEqual(after.currentLine(at: date)?.translations, before.currentLine(at: date)?.translations)
+        }
+    }
+
     func testUnstableChoicesExpireAndImportedFileSurvives() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -267,14 +382,16 @@ final class ManualLyricsPlaybackTests: XCTestCase {
     }
 
     private func play(
-        _ name: String, in coordinator: PlaybackCoordinator, at time: TimeInterval = 1, stable: Bool = true
+        _ name: String, in coordinator: PlaybackCoordinator, at time: TimeInterval = 1, stable: Bool = true,
+        playing: Bool = false
     ) async throws -> PlaybackRound {
         let track = MusicTrack(
             platform: .appleMusic, stableKey: stable ? PlatformTrackKey(platform: .appleMusic, rawID: "song:\(name)") : nil,
             ephemeralID: name, title: name, artist: "Artist"
         )
         await coordinator.receive(.track(track, PlaybackState(
-            status: .paused, rawPosition: 0.75, observedAt: Date(timeIntervalSince1970: time), source: .musicKitQueue
+            status: playing ? .playing : .paused, rawPosition: 0.75,
+            observedAt: Date(timeIntervalSince1970: time), source: .musicKitQueue
         )), from: coordinator.connection)
         let projection = await coordinator.projection
         return try XCTUnwrap(projection.round)

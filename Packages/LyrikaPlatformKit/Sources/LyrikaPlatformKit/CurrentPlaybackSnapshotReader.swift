@@ -20,7 +20,10 @@ public struct CurrentPlaybackSnapshot: Sendable {
     public func currentLine(at date: Date) -> LyricsLine? {
         guard case let .timeline(timeline) = lyrics,
               let position = playback?.extrapolatedPosition(at: date) else { return nil }
-        return timeline.currentLine(at: timeline.effectivePosition(position, trackOffsetSeconds: record.trackOffsetSeconds ?? 0))
+        let effective = timeline.effectivePosition(
+            position, trackOffsetSeconds: record.trackOffsetSeconds ?? 0, globalDelayMS: record.globalDelayMS ?? 0
+        )
+        return timeline.currentLine(at: effective)
     }
 }
 
@@ -49,6 +52,7 @@ package struct SnapshotRecord: Codable, Sendable {
     package let playback: PlaybackState?
     package let lyrics: LyricPresentation
     package let trackOffsetSeconds: TimeInterval?
+    package let globalDelayMS: Int?
     package let artworkID: UUID?
 
     package init(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) {
@@ -60,6 +64,7 @@ package struct SnapshotRecord: Codable, Sendable {
         playback = projection.playback
         lyrics = projection.lyrics
         trackOffsetSeconds = projection.trackOffsetSeconds
+        globalDelayMS = projection.globalDelayMS
         self.artworkID = artworkID
     }
 
@@ -67,6 +72,7 @@ package struct SnapshotRecord: Codable, Sendable {
         playbackGeneration == generation && phase == projection.phase && track == projection.track
             && playback == projection.playback && lyrics == projection.lyrics && self.artworkID == artworkID
             && (trackOffsetSeconds ?? 0) == projection.trackOffsetSeconds
+            && (globalDelayMS ?? 0) == projection.globalDelayMS
     }
 }
 

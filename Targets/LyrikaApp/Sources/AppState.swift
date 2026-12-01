@@ -15,7 +15,11 @@ final class AppState {
     private(set) var playback = PlaybackProjection()
     private(set) var selectedSource: PlaybackSource
     private(set) var isSwitchingSource = false
+    private(set) var openedLyricsFile: LocalLyricsFile?
+    var lyricsFileOpenProblem: LyricsActionProblem?
+    private(set) var isBindingOpenedLyricsFile = false
     private var startedPlayback = false
+    private var lyricsFileOpenID: UUID?
     @ObservationIgnored private var appleObservation: Task<Void, Never>?
 
     private static let sourcePreference = "lyrika.v1.playbackSource"
@@ -96,6 +100,40 @@ final class AppState {
         for await projection in await coordinator.projections() {
             guard !Task.isCancelled else { return }
             playback = projection
+        }
+    }
+
+    func openLyricsFile(_ url: URL) async {
+        let id = UUID()
+        lyricsFileOpenID = id
+        openedLyricsFile = nil
+        lyricsFileOpenProblem = nil
+        do {
+            let file = try await LocalLyricsFile.read(url)
+            guard lyricsFileOpenID == id else { return }
+            openedLyricsFile = file
+        } catch {
+            guard lyricsFileOpenID == id else { return }
+            lyricsFileOpenProblem = LyricsActionProblem("无法打开歌词文件", error)
+        }
+    }
+
+    func dismissOpenedLyricsFile() {
+        openedLyricsFile = nil
+    }
+
+    func bindOpenedLyricsFile(for round: PlaybackRound) async {
+        guard let file = openedLyricsFile, !isBindingOpenedLyricsFile else { return }
+        isBindingOpenedLyricsFile = true
+        defer { isBindingOpenedLyricsFile = false }
+        do {
+            try await file.bind(to: round, in: coordinator)
+            guard openedLyricsFile?.id == file.id else { return }
+            openedLyricsFile = nil
+            lyricsFileOpenProblem = .localLyricsApplied
+        } catch {
+            guard openedLyricsFile?.id == file.id else { return }
+            lyricsFileOpenProblem = LyricsActionProblem("无法导入歌词", error)
         }
     }
 

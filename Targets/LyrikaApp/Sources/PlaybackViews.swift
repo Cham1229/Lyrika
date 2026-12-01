@@ -18,6 +18,7 @@ struct PlaybackHomeView: View {
     var body: some View {
         NavigationStack {
             Form {
+                OpenedLyricsFileControls(state: state)
                 if showsOnboarding {
                     Section("连接音乐") {
                         AppleMusicAccessRow(source: state.appleMusic)
@@ -178,6 +179,7 @@ private struct FullscreenPlaybackView: View {
             let projection = state.playback
             VStack(alignment: .leading, spacing: 24) {
                 PlaybackTrackHeading(state: state, showsRating: true)
+                OpenedLyricsFileControls(state: state)
                 if state.selectedSource == .spotifyAppRemote && projection.isReconnecting {
                     Text("Spotify 重连中").font(.footnote).foregroundStyle(.secondary)
                 }

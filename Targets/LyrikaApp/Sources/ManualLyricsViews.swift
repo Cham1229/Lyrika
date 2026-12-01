@@ -1,19 +1,24 @@
 import LyricsEngineKit
 import LyrikaPlatformKit
 import SwiftUI
-import UniformTypeIdentifiers
 
-enum LyricsMatchingPreference {
-    private static let key = "lyrika.v1.full.fuzzyMatch"
+enum LyricsPlaybackPreferences {
+    private static let matchKey = "lyrika.v1.full.fuzzyMatch"
+    private static let delayKey = "lyrika.v1.full.globalDelayMS"
 
     private static var defaults: UserDefaults {
         AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) } ?? .standard
     }
 
-    static var enabled: Bool { defaults.object(forKey: key) as? Bool ?? true }
+    static var fuzzyMatch: Bool { defaults.object(forKey: matchKey) as? Bool ?? true }
+    static var globalDelayMS: Int { defaults.integer(forKey: delayKey) }
 
-    static func save(_ enabled: Bool) {
-        defaults.set(enabled, forKey: key)
+    static func saveFuzzyMatch(_ enabled: Bool) {
+        defaults.set(enabled, forKey: matchKey)
+    }
+
+    static func saveGlobalDelayMS(_ milliseconds: Int) {
+        defaults.set(milliseconds, forKey: delayKey)
     }
 }
 
@@ -36,6 +41,7 @@ struct ManualLyricsSearchView: View {
     @State private var results: [ManualLyricsCandidate] = []
     @State private var searched = false
     @State private var busy: Bool
+    @State private var importsLyrics = false
     @State private var problem: LyricsActionProblem?
 
     private struct SearchRequest: Equatable {
@@ -89,6 +95,24 @@ struct ManualLyricsSearchView: View {
                     }
                 }
 
+                Section {
+                    Button("导入本地歌词", systemImage: "doc.badge.plus") { importsLyrics = true }
+                    if state.playback.hasLocalLyrics {
+                        Button("刷新本地歌词", systemImage: "arrow.clockwise") {
+                            Task {
+                                do { try await state.coordinator.refreshLocalLyrics(for: context.round) }
+                                catch { problem = LyricsActionProblem("无法刷新本地歌词", error) }
+                            }
+                        }
+                        .disabled(state.playback.isMarkedInstrumental)
+                    }
+                } header: {
+                    Text("本地歌词")
+                } footer: {
+                    if state.playback.hasLocalLyrics {
+                        Text("将同名文件放入「文件 → 我的 iPhone 或 iPad → Lyrika」，再点按刷新。")
+                    }
+                }
                 LyricsSearchSettingsSection(state: state, disablesMatching: choice != nil)
             }
             .navigationTitle("搜索歌词")
@@ -97,6 +121,17 @@ struct ManualLyricsSearchView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             }
             .onChange(of: state.playback.fuzzyMatch) { _, _ in startSearch() }
+            .fileImporter(isPresented: $importsLyrics, allowedContentTypes: LocalLyricsFile.contentTypes) { result in
+                Task {
+                    do {
+                        let file = try await LocalLyricsFile.read(result.get())
+                        try await file.bind(to: context.round, in: state.coordinator)
+                        problem = .localLyricsApplied
+                    } catch {
+                        problem = LyricsActionProblem("无法导入歌词", error)
+                    }
+                }
+            }
             .lyricsActionAlert($problem)
             .task(id: request) {
                 if let request { await search(request) }
@@ -235,10 +270,49 @@ struct LyricsSearchSettingsSection: View {
 }
 
 @MainActor
+struct GlobalLyricsDelaySettingsSection: View {
+    let state: AppState
+    @State private var draft: String?
+    @FocusState private var editing: Bool
+
+    private var milliseconds: Int? {
+        guard let draft, let value = Int(draft), (-5_000...5_000).contains(value) else { return nil }
+        return value
+    }
+
+    var body: some View {
+        Section {
+            TextField("全局延迟（毫秒）", text: Binding(
+                get: { draft ?? String(state.playback.globalDelayMS) }, set: { draft = $0 }
+            ))
+            .keyboardType(.numbersAndPunctuation)
+            .focused($editing)
+            .onSubmit(apply)
+            Button("应用全局延迟", action: apply).disabled(milliseconds == nil)
+        } header: {
+            Text("全局延迟（毫秒）")
+        } footer: {
+            Text("范围为 -5000 到 5000 毫秒。正值提前显示，负值延后显示。")
+        }
+    }
+
+    private func apply() {
+        guard let milliseconds else { return }
+        editing = false
+        Task {
+            await state.coordinator.setGlobalDelayMS(milliseconds)
+            if draft.flatMap(Int.init) == milliseconds { draft = nil }
+        }
+    }
+}
+
+@MainActor
 struct ManualLyricsTrackMenu: View {
     let state: AppState
     let round: PlaybackRound
     @State private var importsLyrics = false
+    @State private var exportsLyrics = false
+    @State private var exportDocument: LRCExportDocument?
     @State private var problem: LyricsActionProblem?
 
     var body: some View {
@@ -256,25 +330,45 @@ struct ManualLyricsTrackMenu: View {
                 perform { try await state.coordinator.setInstrumental(!projection.isMarkedInstrumental, for: round) }
             }
             Button("导入本地歌词", systemImage: "doc.badge.plus") { importsLyrics = true }
+            if projection.hasLocalLyrics {
+                Button("刷新本地歌词", systemImage: "arrow.clockwise") {
+                    perform { try await state.coordinator.refreshLocalLyrics(for: round) }
+                }
+                .disabled(projection.isMarkedInstrumental)
+            }
+            if case .timeline = projection.lyrics {
+                Button("导出当前歌词", systemImage: "square.and.arrow.up") {
+                    perform {
+                        let data = try await state.coordinator.exportCurrentLyrics(for: round)
+                        exportDocument = LRCExportDocument(data: data)
+                        exportsLyrics = true
+                    }
+                }
+            }
         }
         .labelStyle(.iconOnly)
-        .fileImporter(isPresented: $importsLyrics, allowedContentTypes: [
-            UTType(filenameExtension: "lrc") ?? .plainText,
-            UTType(filenameExtension: "ttml") ?? .xml
-        ], onCompletion: importLyrics)
+        .fileImporter(isPresented: $importsLyrics, allowedContentTypes: LocalLyricsFile.contentTypes, onCompletion: importLyrics)
+        .fileExporter(
+            isPresented: $exportsLyrics, document: exportDocument,
+            contentType: LocalLyricsFile.lrc, defaultFilename: "\(exportName).lrc"
+        ) { result in
+            if case let .failure(error) = result { problem = LyricsActionProblem("无法导出歌词", error) }
+        }
         .lyricsActionAlert($problem)
+    }
+
+    private var exportName: String {
+        let title = state.playback.track?.title ?? "歌词"
+        let separators = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+        let name = title.components(separatedBy: separators).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty || name == "." || name == ".." ? "歌词" : String(name.prefix(100))
     }
 
     private func importLyrics(_ result: Result<URL, Error>) {
         perform {
-            let url = try result.get()
-            let data = try await Task.detached(priority: .userInitiated) {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                return try Data(contentsOf: url)
-            }.value
-            try await state.coordinator.importLocalLyrics(data, named: url.lastPathComponent, for: round)
-            problem = LyricsActionProblem("已应用本地歌词", message: "单曲偏移已重置。")
+            let file = try await LocalLyricsFile.read(result.get())
+            try await file.bind(to: round, in: state.coordinator)
+            problem = .localLyricsApplied
         }
     }
 
@@ -286,7 +380,43 @@ struct ManualLyricsTrackMenu: View {
     }
 }
 
-private struct LyricsActionProblem {
+@MainActor
+struct OpenedLyricsFileControls: View {
+    let state: AppState
+
+    var body: some View {
+        if state.openedLyricsFile != nil || state.lyricsFileOpenProblem != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let file = state.openedLyricsFile {
+                    Text(file.name).font(.headline)
+                    if let round = state.playback.round, let track = state.playback.track, !state.isSwitchingSource {
+                        Button("绑定到「\(track.title)」") {
+                            Task { await state.bindOpenedLyricsFile(for: round) }
+                        }
+                        .disabled(state.isBindingOpenedLyricsFile)
+                    } else {
+                        Text("开始播放后即可绑定歌词。").foregroundStyle(.secondary)
+                    }
+                    Button("取消", role: .cancel) {
+                        state.dismissOpenedLyricsFile()
+                        state.lyricsFileOpenProblem = nil
+                    }
+                    .disabled(state.isBindingOpenedLyricsFile)
+                }
+                if let problem = state.lyricsFileOpenProblem {
+                    Text(problem.title).font(.headline)
+                    Text(problem.message).foregroundStyle(.secondary)
+                    Button("好") { state.lyricsFileOpenProblem = nil }
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+}
+
+struct LyricsActionProblem {
+    static let localLyricsApplied = Self("已应用本地歌词", message: "单曲偏移已重置。")
+
     let title: String
     let message: String
 

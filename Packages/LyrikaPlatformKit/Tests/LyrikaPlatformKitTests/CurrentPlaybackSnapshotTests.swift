@@ -45,6 +45,12 @@ final class CurrentPlaybackSnapshotTests: XCTestCase {
         let adjusted = await coordinator.projection
         try await writer.publish(adjusted)
         XCTAssertEqual(try reader.read()?.currentLine(at: now)?.text, "Next lyric")
+
+        await coordinator.setGlobalDelayMS(-1)
+        try await writer.publish(await coordinator.projection)
+        let delayed = try XCTUnwrap(reader.read())
+        XCTAssertEqual(delayed.currentLine(at: now)?.text, "Current lyric")
+        XCTAssertEqual(delayed.artworkJPEG, artwork)
     }
 
     func testConcurrentReadNeverPairsOldArtworkOrLyricsWithNewTrack() async throws {

@@ -69,6 +69,8 @@ public struct PlaybackProjection: Equatable, Sendable {
     public fileprivate(set) var round: PlaybackRound?
     public fileprivate(set) var lyrics: LyricPresentation = .loading
     public fileprivate(set) var trackOffsetSeconds: TimeInterval = 0
+    public fileprivate(set) var globalDelayMS = 0
+    public fileprivate(set) var hasLocalLyrics = false
     public fileprivate(set) var isMarkedInstrumental = false
     public fileprivate(set) var fuzzyMatch = false
     public fileprivate(set) var isReconnecting = false
@@ -86,9 +88,9 @@ public struct PlaybackProjection: Equatable, Sendable {
     public func effectiveLyricPosition(at date: Date) -> TimeInterval? {
         guard let position = playback?.extrapolatedPosition(at: date) else { return nil }
         if case let .timeline(timeline) = lyrics {
-            return timeline.effectivePosition(position, trackOffsetSeconds: trackOffsetSeconds)
+            return timeline.effectivePosition(position, trackOffsetSeconds: trackOffsetSeconds, globalDelayMS: globalDelayMS)
         }
-        return position + trackOffsetSeconds
+        return position + trackOffsetSeconds + Double(globalDelayMS) / 1_000
     }
 }
 
@@ -117,19 +119,23 @@ public actor PlaybackCoordinator {
     private var didRenderFullscreen = false
     private var trackOverride = UserTrackOverride(trackKey: nil)
     private var fuzzyMatch: Bool
+    private var globalDelayMS: Int
     private var storage: LyricsPlaybackStorage?
     private let searchEngine: LyricsSearchEngine?
     private let customHTTPProvider: @Sendable () -> CustomHTTPProvider?
     private let persistFuzzyMatch: @Sendable (Bool) -> Void
+    private let persistGlobalDelayMS: @Sendable (Int) -> Void
     private let lookup: LyricsLookup?
     private let now: @Sendable () -> Date
     private let log: @Sendable (PlaybackTimingEvent) -> Void
 
     public init(
         source: PlaybackSource = .appleMusic, lookup: LyricsLookup? = nil,
-        lyricsDirectory: URL? = nil, fuzzyMatch: Bool = false, searchEngine: LyricsSearchEngine? = nil,
+        lyricsDirectory: URL? = nil, sharedLyricsDirectory: URL? = nil,
+        fuzzyMatch: Bool = false, globalDelayMS: Int = 0, searchEngine: LyricsSearchEngine? = nil,
         customHTTPProvider: @escaping @Sendable () -> CustomHTTPProvider? = { nil },
         persistFuzzyMatch: @escaping @Sendable (Bool) -> Void = { _ in },
+        persistGlobalDelayMS: @escaping @Sendable (Int) -> Void = { _ in },
         now: @escaping @Sendable () -> Date = { Date() },
         log: @escaping @Sendable (PlaybackTimingEvent) -> Void = { _ in }
     ) {
@@ -137,10 +143,14 @@ public actor PlaybackCoordinator {
         self.lookup = lookup
         self.fuzzyMatch = fuzzyMatch
         projection.fuzzyMatch = fuzzyMatch
-        storage = lyricsDirectory.map { LyricsPlaybackStorage(directory: $0) }
+        let delay = min(max(globalDelayMS, -5_000), 5_000)
+        self.globalDelayMS = delay
+        projection.globalDelayMS = delay
+        storage = lyricsDirectory.map { LyricsPlaybackStorage(directory: $0, sharedLyricsDirectory: sharedLyricsDirectory) }
         self.searchEngine = searchEngine
         self.customHTTPProvider = customHTTPProvider
         self.persistFuzzyMatch = persistFuzzyMatch
+        self.persistGlobalDelayMS = persistGlobalDelayMS
         self.now = now
         self.log = log
     }
@@ -263,6 +273,7 @@ public actor PlaybackCoordinator {
                 provider: provider, serviceToken: serviceToken, cachedLyricsSnapshot: lyrics, selectedAt: now()
             )
             $0.localFileName = nil
+            $0.localSourceName = nil
         }
         pendingChoiceID = nil
         clearLyrics(withdrawal: nil)
@@ -308,6 +319,14 @@ public actor PlaybackCoordinator {
         try setTrackOffset(trackOverride.trackOffsetSeconds + seconds, for: round)
     }
 
+    public func setGlobalDelayMS(_ milliseconds: Int) {
+        let delay = min(max(milliseconds, -5_000), 5_000)
+        guard delay != globalDelayMS else { return }
+        globalDelayMS = delay
+        persistGlobalDelayMS(delay)
+        publish()
+    }
+
     public func setInstrumental(_ marked: Bool, for round: PlaybackRound) throws {
         guard projection.round == round, let track = projection.track else { throw ManualLyricsError.trackChanged }
         guard trackOverride.isPureMusic != marked else { return }
@@ -324,9 +343,31 @@ public actor PlaybackCoordinator {
         let (savedName, lyrics) = try storage.importLyrics(data, named: fileName)
         try updateTrackOverride(for: round) {
             $0.localFileName = savedName
+            $0.localSourceName = (fileName as NSString).lastPathComponent
             $0.trackOffsetSeconds = 0
             $0.isPureMusic = false
         }
+        applyLocalLyrics(lyrics, for: round)
+    }
+
+    public func refreshLocalLyrics(for round: PlaybackRound) throws {
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard !trackOverride.isPureMusic else { throw ManualLyricsError.markedInstrumental }
+        guard let fileName = trackOverride.localFileName,
+              let lyrics = try storage?.refreshLocalLyrics(named: fileName, sourceName: trackOverride.localSourceName)
+        else { throw ManualLyricsError.unavailable }
+        applyLocalLyrics(lyrics, for: round)
+    }
+
+    public func exportCurrentLyrics(for round: PlaybackRound) throws -> Data {
+        guard projection.round == round else { throw ManualLyricsError.trackChanged }
+        guard case let .timeline(lyrics) = projection.lyrics, lyrics.hasVisibleText else {
+            throw ManualLyricsError.invalidLyrics
+        }
+        return try LRCExporter.encode(lyrics, trackOffsetSeconds: trackOverride.trackOffsetSeconds)
+    }
+
+    private func applyLocalLyrics(_ lyrics: Lyrics, for round: PlaybackRound) {
         pendingChoiceID = nil
         clearLyrics(withdrawal: nil)
         presentLyrics(lyrics.presentation, for: round)
@@ -514,6 +555,8 @@ public actor PlaybackCoordinator {
         projection.generation = playbackGeneration
         projection.revision = projectionRevision
         projection.trackOffsetSeconds = projection.round == nil ? 0 : trackOverride.trackOffsetSeconds
+        projection.globalDelayMS = globalDelayMS
+        projection.hasLocalLyrics = projection.round != nil && trackOverride.localFileName != nil
         projection.isMarkedInstrumental = projection.round != nil && trackOverride.isPureMusic
         projection.fuzzyMatch = fuzzyMatch
         for continuation in subscribers.values {
@@ -527,8 +570,10 @@ public actor PlaybackCoordinator {
 }
 
 extension Lyrics {
-    public func effectivePosition(_ playbackPosition: TimeInterval, trackOffsetSeconds: TimeInterval) -> TimeInterval {
-        playbackPosition + trackOffsetSeconds + Double(lrcOffsetMS) / 1_000
+    public func effectivePosition(
+        _ playbackPosition: TimeInterval, trackOffsetSeconds: TimeInterval, globalDelayMS: Int = 0
+    ) -> TimeInterval {
+        playbackPosition + trackOffsetSeconds + Double(globalDelayMS) / 1_000 + Double(lrcOffsetMS) / 1_000
     }
 
     var hasVisibleText: Bool {

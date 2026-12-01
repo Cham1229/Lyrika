@@ -17,6 +17,7 @@ struct UserTrackOverride: Codable, Sendable {
     let trackKey: PlatformTrackKey?
     var manualSelection: ManualLyricSelection?
     var localFileName: String?
+    var localSourceName: String?
     var trackOffsetSeconds: TimeInterval = 0
     var isPureMusic = false
     var updatedAt: Date = .distantPast
@@ -30,6 +31,7 @@ struct UserTrackOverride: Codable, Sendable {
         trackKey = try fields.decode(PlatformTrackKey.self, forKey: .trackKey)
         manualSelection = try fields.decodeIfPresent(ManualLyricSelection.self, forKey: .manualSelection)
         localFileName = try fields.decodeIfPresent(String.self, forKey: .localFileName)
+        localSourceName = try fields.decodeIfPresent(String.self, forKey: .localSourceName)
         trackOffsetSeconds = try fields.decodeIfPresent(TimeInterval.self, forKey: .trackOffsetSeconds) ?? 0
         isPureMusic = try fields.decodeIfPresent(Bool.self, forKey: .isPureMusic) ?? false
         updatedAt = try fields.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .distantPast
@@ -39,10 +41,12 @@ struct UserTrackOverride: Codable, Sendable {
 /// The playback coordinator owns the only writer. Persisted overrides always have a platform key.
 struct LyricsPlaybackStorage: Sendable {
     let directory: URL
+    let sharedLyricsDirectory: URL?
     private var loadedOverrides: OverrideTable?
 
-    init(directory: URL) {
+    init(directory: URL, sharedLyricsDirectory: URL? = nil) {
         self.directory = directory
+        self.sharedLyricsDirectory = sharedLyricsDirectory
     }
 
     private var overrideDirectory: URL { directory.appendingPathComponent("user-overrides", isDirectory: true) }
@@ -104,19 +108,41 @@ struct LyricsPlaybackStorage: Sendable {
     }
 
     func localLyrics(named fileName: String) throws -> Lyrics? {
-        guard !fileName.isEmpty, (fileName as NSString).lastPathComponent == fileName,
+        guard Self.isFileName(fileName),
               let data = try read(localDirectory.appendingPathComponent(fileName)) else { return nil }
         return try parseLocalLyrics(data, named: fileName)
     }
 
+    func refreshLocalLyrics(named fileName: String, sourceName: String?) throws -> Lyrics? {
+        if Self.isFileName(fileName), let sourceName, Self.isFileName(sourceName),
+           let sharedURL = sharedLyricsDirectory?.appendingPathComponent(sourceName),
+           let data = try read(sharedURL) {
+            let lyrics = try parseLocalLyrics(data, named: fileName)
+            try write(data, to: localDirectory.appendingPathComponent(fileName))
+            return lyrics
+        }
+        return try localLyrics(named: fileName)
+    }
+
+    private static func isFileName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && (name as NSString).lastPathComponent == name
+    }
+
     private func parseLocalLyrics(_ data: Data, named fileName: String) throws -> Lyrics {
         let lyrics: Lyrics
-        switch (fileName as NSString).pathExtension.lowercased() {
-        case "lrc":
-            guard let source = String(data: data, encoding: .utf8) else { throw ManualLyricsError.invalidLyrics }
-            lyrics = LRCParser.parse(source)
+        let format = (fileName as NSString).pathExtension.lowercased()
+        switch format {
+        case "lrc", "lrcx":
+            let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+            guard let source = String(data: data, encoding: hasUTF16BOM ? .utf16 : .utf8) else {
+                throw ManualLyricsError.invalidLyrics
+            }
+            lyrics = format == "lrc" ? LRCParser.parse(source) : LRCXParser.parse(source)
         case "ttml":
-            lyrics = try TTMLParser.parse(data, provider: .localFile)
+            guard let parsed = try? TTMLParser.parse(data, provider: .localFile) else {
+                throw ManualLyricsError.invalidLyrics
+            }
+            lyrics = parsed
         default:
             throw ManualLyricsError.invalidLyrics
         }

@@ -106,6 +106,34 @@ final class CustomHTTPProviderTests: XCTestCase {
         XCTAssertTrue(lyrics.metadata.hasWordByWord)
     }
 
+    func testLRCXPlaysLegacyAttachmentsAndInlineWordTiming() async throws {
+        let provider = try CustomHTTPProvider(endpoint: "https://lyrics.example") { request in
+            try Self.reply(request, body: #"""
+              {"protocolVersion":1,"candidates":[{
+                "token":"lrcx","title":"Song","artist":"Artist","format":"lrcx",
+                "content":"[00:01.000]👨‍👩‍👦海\n[00:01.000][tt]<0,0><450,1><900,2>\n[00:01.000][tr:en]Sea\n[00:01.000][fu]<うみ,1,2>\n[00:03.000]<0,0>月<500,1>光\n[00:03.000][rb:]<つき,0,1>"
+              }]}
+              """#)
+        }
+        let engine = LyricsSearchEngine(
+            providers: [provider], repository: try ConfigRepository(appVersion: "0.1.0")
+        )
+        guard case let .timeline(lyrics) = await engine.lookup(Self.track) else {
+            return XCTFail("Expected word-timed LRCX lyrics")
+        }
+        let first = try XCTUnwrap(lyrics.currentLine(at: 1.5))
+        XCTAssertEqual(lyrics.format, .lrcx)
+        XCTAssertEqual(first.text, "👨‍👩‍👦海")
+        XCTAssertEqual(first.activeInlineSegment(at: 1.5)?.charStart, 1)
+        XCTAssertNil(first.activeInlineSegment(at: 1.9))
+        XCTAssertEqual(first.translations["en"], "Sea")
+        XCTAssertEqual(first.furigana, [RangeAnnotation(charStart: 1, charEnd: 2, content: "うみ")])
+        let second = try XCTUnwrap(lyrics.currentLine(at: 3.6))
+        XCTAssertEqual(second.text, "月光")
+        XCTAssertEqual(second.activeInlineSegment(at: 3.6)?.charStart, 1)
+        XCTAssertEqual(second.furigana.first?.content, "つき")
+    }
+
     func testQRCUsesTheSharedWordTimedParser() async throws {
         let provider = try CustomHTTPProvider(endpoint: "https://lyrics.example") { request in
             try Self.reply(request, body: #"""
