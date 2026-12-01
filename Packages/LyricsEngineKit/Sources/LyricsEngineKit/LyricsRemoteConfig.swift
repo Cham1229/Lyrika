@@ -55,7 +55,7 @@ public struct LyricsRemoteConfig: Decodable, Equatable, Sendable {
 
     public struct Filter: Decodable, Equatable, Sendable {
         public let enabledByDefault: Bool
-        /// Expressions with an optional leading slash already removed.
+        /// Expressions with optional JavaScript delimiters and flags removed.
         public let patterns: [String]
 
         private enum CodingKeys: String, CodingKey {
@@ -65,9 +65,21 @@ public struct LyricsRemoteConfig: Decodable, Equatable, Sendable {
         public init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             enabledByDefault = try fields.decode(Bool.self, forKey: .enabledByDefault)
-            patterns = try fields.decode([String].self, forKey: .patterns).map { pattern in
-                pattern.hasPrefix("/") ? String(pattern.dropFirst()) : pattern
+            patterns = try fields.decode([String].self, forKey: .patterns).map(Self.normalizedPattern)
+        }
+
+        private static func normalizedPattern(_ pattern: String) -> String {
+            guard pattern.hasPrefix("/") else { return pattern }
+            let expression = pattern.dropFirst()
+            guard let closingSlash = expression.lastIndex(of: "/"),
+                  expression.suffix(from: expression.index(after: closingSlash))
+                    .allSatisfy({ "dgimsuvy".contains($0) }) else {
+                return String(expression)
             }
+
+            let body = expression[..<closingSlash]
+            let escapes = body.reversed().prefix(while: { $0 == "\\" }).count
+            return escapes.isMultiple(of: 2) ? String(body) : String(expression)
         }
     }
 

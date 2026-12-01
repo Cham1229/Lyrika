@@ -7,13 +7,28 @@ private let playbackLogger = Logger(subsystem: "com.lyrika.app", category: "play
 @main
 @MainActor
 struct LyrikaApp: App {
-    @State private var state = AppState(
-        coordinator: PlaybackCoordinator(log: { event in
+    @State private var state = LyrikaApp.makeState()
+
+    private static func makeState() -> AppState {
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let engine = (try? ConfigRepository(appVersion: appVersion)).map { repository in
+            LyricsSearchEngine(
+                providers: [AMLLLyricsProvider()], repository: repository,
+                circuitSkipped: { provider in
+                    playbackLogger.info("event=provider_circuit_skipped provider=\(provider.rawValue, privacy: .public)")
+                }
+            )
+        }
+        let coordinator = PlaybackCoordinator(lookup: { track, started in
+            guard let engine else { return .failed }
+            return await engine.lookup(track, onlineRequestStarted: started)
+        }, log: { event in
             playbackLogger.info(
                 "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
             )
         })
-    )
+        return AppState(coordinator: coordinator)
+    }
 
     var body: some Scene {
         WindowGroup {
