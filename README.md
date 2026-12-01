@@ -21,16 +21,6 @@
 - `LyrikaApp`：主程序界面、后台保活调度与 PiP 悬浮歌词管理器
 - `LyrikaWidgetExtension`：Live Activity、桌面/StandBy 小组件及 `AppIntents` 交互扩展
 
-## 自签后的共享快照验收
-
-主 App 与 Widget 使用 `LYRIKA_APP_GROUP_ID` 声明共享容器。重签时让两个目标的 App Groups entitlement 保留同一个有效组 ID，并同步更新两个 `Info.plist` 中的值。若签名工具只更新 entitlement 和 Bundle ID，运行时也会尝试由签名后的主 App Bundle ID 推导组 ID。
-
-1. 安装重签的 IPA，添加小号 Lyrika 小组件。播放一首已能在主 App 全屏页显示歌词的歌曲，确认小组件显示同一曲目、当前歌词和可用封面。
-2. 在设备控制台筛选 `com.lyrika.app` 的 `app-group` 日志。主 App 和 Widget 的 `container_resolved` 应记录相同的 `group` 与 `container`。对照 `snapshot_written` 和 `snapshot_read` 的 `id`、`generation`，确认小组件读到主 App 提交的快照。
-3. 切换到另一首歌曲，确认快照轮次更新，旧歌词和封面随旧曲目撤下。若出现 `container_unavailable`，检查签名后两个目标的 entitlement 及 Info.plist，再重试。
-
-WSL 的 SwiftPM 测试覆盖配置解析、只读端回读、并发更新和重启。签名后的容器授权以及 WidgetKit 刷新由上述真机步骤验收。
-
 ## 开发路线图
 
 - **Phase 1：核心模型与共享底座**

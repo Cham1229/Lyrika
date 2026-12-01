@@ -1,6 +1,6 @@
 # Windows 自签安装 Lyrika 离线演示
 
-本文记录工单 #14 的未签名 IPA 构建、Windows 自签和离线演示验收步骤。
+本文记录工单 #14 的未签名 IPA 构建与离线演示，以及工单 #29 的自签共享快照验收步骤。
 
 ## 取得安装包
 
@@ -18,4 +18,14 @@
 
 1. 断开网络后打开 Lyrika，确认曲目显示为《晨光》，位置为 `0.00` 秒，当前歌词为「晨光落在窗边」。
 2. 将滑块分别拖到 `4.00` 和 `4.25` 秒，确认在 `4.25` 秒切换到「风从街角经过」。点击播放以内置时钟推进进度，确认 `8.50` 秒切换到「脚步跟着天亮」。点击暂停，确认进度和歌词同时停住。
-3. 在主屏幕的添加小组件界面搜索 **Lyrika**，添加小号小组件，确认显示「打开 App 查看离线歌词」。小组件独立显示这条入口提示，曲目与播放时钟位于主 App。
+3. 在主屏幕的添加小组件界面搜索 **Lyrika**，添加小号小组件。首次安装且尚无播放快照时，小组件显示「打开 Lyrika 同步歌词」。
+
+## 自签后的共享快照验收
+
+主 App 与 Widget 使用 `LYRIKA_APP_GROUP_ID` 声明共享容器。重签时让两个目标的 App Groups entitlement 使用同一个有效组 ID，并同步更新两个 `Info.plist` 中的值。若签名工具只更新 entitlement 和 Bundle ID，运行时也会尝试由签名后的主 App Bundle ID 推导组 ID。
+
+1. 安装重签的 IPA 并添加小号 Lyrika 小组件。播放一首能在主 App 全屏页显示歌词的歌曲，确认小组件显示同一曲目、当前歌词和可用封面。
+2. 在设备控制台筛选子系统 `com.lyrika.app`、类别 `app-group`，并显示信息级日志。主 App 和 Widget 的 `container_resolved` 应记录相同的 `group` 与 `container`。对照 `snapshot_written` 和 `snapshot_read` 的 `id` 与 `generation`，确认小组件读到了主 App 提交的快照。
+3. 切换到另一首歌曲，确认快照轮次更新，旧歌词和封面随旧曲目撤下。若出现 `container_unavailable`，检查签名后两个目标的 entitlement 及 `Info.plist`，再重试。
+
+WSL 的 SwiftPM 测试覆盖配置解析、只读端回读、并发更新和重启。签名后的容器授权与 WidgetKit 刷新由上述真机步骤验收。
