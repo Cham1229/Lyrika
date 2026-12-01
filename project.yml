@@ -9,6 +9,9 @@ packages:
     path: Packages/LyricsEngineKit
   LyrikaPlatformKit:
     path: Packages/LyrikaPlatformKit
+  SpotifyiOS:
+    url: https://github.com/spotify/ios-sdk.git
+    exactVersion: 5.0.1
 
 settings:
   base:
@@ -31,6 +34,12 @@ targets:
       properties:
         CFBundleDisplayName: Lyrika
         LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
+        LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID: $(LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID)
+        LSApplicationQueriesSchemes: [spotify]
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.lyrika.spotify-sdk
+            CFBundleURLSchemes: [lyrika-spotify-sdk]
         ITSAppUsesNonExemptEncryption: false
         NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
         NSSupportsLiveActivities: true
@@ -43,12 +52,15 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app
+        LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID: ""
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
         SKIP_INSTALL: "NO"
     dependencies:
       - package: LyricsEngineKit
       - package: LyrikaPlatformKit
-        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSnapshotWriter]
+        products: [LyrikaPlatformKit, LyrikaAppleMusic, LyrikaSpotifyAppRemote, LyrikaSnapshotWriter]
+      - package: SpotifyiOS
+        product: SpotifyiOS
       - target: LyrikaWidgetExtension
         embed: true
 

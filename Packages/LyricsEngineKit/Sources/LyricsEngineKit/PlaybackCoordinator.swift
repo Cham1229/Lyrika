@@ -17,11 +17,12 @@ public struct PlaybackConnection: Equatable, Sendable {
 public enum PlaybackObservation: Sendable {
     case unavailable(observedAt: Date)
     case idle(observedAt: Date)
+    case reconnecting(observedAt: Date)
     case track(MusicTrack, PlaybackState)
 
     fileprivate var observedAt: Date {
         switch self {
-        case let .idle(observedAt), let .unavailable(observedAt): return observedAt
+        case let .idle(observedAt), let .unavailable(observedAt), let .reconnecting(observedAt): return observedAt
         case let .track(_, playback): return playback.observedAt
         }
     }
@@ -70,6 +71,7 @@ public struct PlaybackProjection: Equatable, Sendable {
     public fileprivate(set) var trackOffsetSeconds: TimeInterval = 0
     public fileprivate(set) var isMarkedInstrumental = false
     public fileprivate(set) var fuzzyMatch = false
+    public fileprivate(set) var isReconnecting = false
     public fileprivate(set) var generation: UInt64 = 0
     public fileprivate(set) var revision: UInt64 = 0
 
@@ -203,6 +205,16 @@ public actor PlaybackCoordinator {
             return
         case .idle:
             setIdle()
+        case .reconnecting:
+            guard !projection.isReconnecting else { return }
+            if let playback = projection.playback, playback.isPlaying {
+                projection.playback = PlaybackState(
+                    status: .interrupted, rawPosition: playback.extrapolatedPosition(at: observedAt),
+                    duration: projection.track?.duration, playbackRate: playback.playbackRate,
+                    observedAt: observedAt, source: playback.source
+                )
+            }
+            projection.isReconnecting = true
         case let .track(track, playback):
             if playback.status == .idle || playback.status == .stopped {
                 setIdle()
@@ -224,9 +236,11 @@ public actor PlaybackCoordinator {
                 trackOverride = (try? track.stableKey.flatMap { try storage?.trackOverride(for: $0) })
                     ?? UserTrackOverride(trackKey: track.stableKey)
                 reloadLyrics(for: track, round: round)
-            } else if projection.playback?.approximateEqual(to: sample) != true || changedTrack {
+            } else if projection.isReconnecting
+                || projection.playback?.approximateEqual(to: sample) != true || changedTrack {
                 projection.playback = sample
             }
+            projection.isReconnecting = false
         }
         publish()
     }

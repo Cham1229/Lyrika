@@ -7,16 +7,18 @@ let package = Package(
     products: [
         .library(name: "LyrikaPlatformKit", targets: ["LyrikaPlatformKit"]),
         .library(name: "LyrikaAppleMusic", targets: ["LyrikaAppleMusic"]),
+        .library(name: "LyrikaSpotifyAppRemote", targets: ["LyrikaSpotifyAppRemote"]),
         .library(name: "LyrikaSnapshotWriter", targets: ["LyrikaSnapshotWriter"])
     ],
     dependencies: [.package(path: "../LyricsEngineKit")],
     targets: [
         .target(name: "LyrikaPlatformKit", dependencies: ["LyricsEngineKit"]),
         .target(name: "LyrikaAppleMusic", dependencies: ["LyricsEngineKit"]),
+        .target(name: "LyrikaSpotifyAppRemote", dependencies: ["LyricsEngineKit"]),
         .target(name: "LyrikaSnapshotWriter", dependencies: ["LyrikaPlatformKit", "LyricsEngineKit"]),
         .testTarget(
             name: "LyrikaPlatformKitTests",
-            dependencies: ["LyrikaPlatformKit", "LyrikaSnapshotWriter", "LyricsEngineKit"]
+            dependencies: ["LyrikaPlatformKit", "LyrikaSnapshotWriter", "LyrikaSpotifyAppRemote", "LyricsEngineKit"]
         )
     ]
 )
