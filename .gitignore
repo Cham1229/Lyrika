@@ -42,3 +42,7 @@ Carthage/Build/
 Secrets.xcconfig
 GoogleService-Info.plist
 *.local
+
+# Private local docs & UI reference screenshots (never push publicly)
+docs/
+docs/ui-reference/
