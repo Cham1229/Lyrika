@@ -86,11 +86,11 @@ private struct FullscreenPlaybackView: View {
         switch projection.lyrics {
         case .loading:
             ProgressView("歌词加载中…")
-        case .timeline:
+        case let .timeline(lyrics):
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: projection.playback?.isPlaying != true)) { context in
-                if let line = projection.currentLine(at: context.date), let round = projection.round {
-                    Text(line.text)
-                        .font(.largeTitle.bold())
+                if let position = projection.playback?.extrapolatedPosition(at: context.date),
+                   let line = lyrics.currentLine(at: position), let round = projection.round {
+                    FullScreenLyricsView(lyrics: lyrics, effectiveTime: position)
                         .onChange(of: line, initial: true) { _, line in
                             state.reportFullscreenLine(line, round: round, evaluatedAt: context.date)
                         }
