@@ -123,7 +123,7 @@ private final class SpotifyAppRemoteSession: NSObject,
         receive = nil
         remote.delegate = nil
         remote.playerAPI?.delegate = nil
-        if remote.isConnected { remote.playerAPI?.unsubscribe(nil) }
+        if remote.isConnected { remote.playerAPI?.unsubscribe(toPlayerState: nil) }
         remote.disconnect()
     }
 
