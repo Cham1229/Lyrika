@@ -54,6 +54,10 @@ struct LyrikaApp: App {
         WindowGroup {
             PlaybackHomeView(state: state)
                 .task { await state.observePlayback() }
+                .task { await state.startPlayback() }
+                .onOpenURL { url in
+                    _ = state.spotifyQuick.handleOpenURL(url)
+                }
                 .task(id: scenePhase) {
                     if scenePhase == .active { await refreshLyricsPolicy() }
                 }

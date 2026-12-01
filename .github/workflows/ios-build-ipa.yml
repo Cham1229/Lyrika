@@ -36,6 +36,8 @@ jobs:
             test "$group" = '$(LYRIKA_APP_GROUP_ID)'
           done
       - name: Archive app and widget for iOS devices
+        env:
+          SPOTIFY_APP_REMOTE_CLIENT_ID: ${{ vars.LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID }}
         run: |
           xcodebuild archive \
             -project Lyrika.xcodeproj \
@@ -43,7 +45,8 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Lyrika.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID="$SPOTIFY_APP_REMOTE_CLIENT_ID"
       - name: Verify and package the unsigned IPA
         run: |
           app="$RUNNER_TEMP/Lyrika.xcarchive/Products/Applications/Lyrika.app"

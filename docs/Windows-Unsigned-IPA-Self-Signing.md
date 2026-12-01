@@ -30,3 +30,8 @@
 4. 联网将主 App 切回前台，等 `remote-config` 类别记录 `config_refreshed`，再切歌触发小组件读取。对照 `app-group` 类别的 `config_read`，确认两个进程记录同一个 `revision`。
 
 WSL 的 SwiftPM 测试覆盖配置解析、只读端回读、并发更新和重启。签名后的容器授权与 WidgetKit 刷新由上述真机步骤验收。
+
+## Spotify 授权配置
+
+- 快捷模式使用 Spotify iOS SDK。在 Spotify Developer Dashboard 登记自签后的 App Bundle ID 和 lyrika-spotify-sdk://callback，再将 Client ID 设置为 GitHub Actions 仓库变量 LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID 并构建 IPA。安装后从「设置 → Spotify」选择「快捷模式」。[Spotify iOS SDK 配置](https://developer.spotify.com/documentation/ios/getting-started)
+- 完整模式在 Spotify Developer Dashboard 登记 lyrika-spotify-web://callback。安装后从「设置 → Spotify → 完整模式」输入该应用的 Client ID，并在系统授权页确认。[Spotify PKCE 配置](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)

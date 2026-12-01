@@ -11,7 +11,8 @@ struct PlaybackHomeView: View {
     @State private var showsOfflinePreview = false
 
     private var showsOnboarding: Bool {
-        state.appleMusic.authorization == .notDetermined && !skippedAppleMusicOnboarding
+        state.selectedSource == .appleMusic && state.appleMusic.authorization == .notDetermined
+            && !skippedAppleMusicOnboarding
     }
 
     var body: some View {
@@ -20,6 +21,9 @@ struct PlaybackHomeView: View {
                 if showsOnboarding {
                     Section("连接音乐") {
                         AppleMusicAccessRow(source: state.appleMusic)
+                        NavigationLink("Spotify") {
+                            SpotifyConnectionSettingsView(state: state)
+                        }
                         Button("暂时跳过") { skippedAppleMusicOnboarding = true }
                     }
                     Section("实时活动") {
@@ -39,11 +43,13 @@ struct PlaybackHomeView: View {
             }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active { state.appleMusic.refreshPermissions() }
+            state.setSceneActive(phase == .active)
         }
-        .task(id: state.appleMusic.isAuthorized) { await state.appleMusic.observe() }
-        .task(id: scenePhase == .active && state.appleMusic.isAuthorized) {
-            if scenePhase == .active && state.appleMusic.isAuthorized {
+        .onChange(of: state.appleMusic.isAuthorized) { _, _ in
+            state.refreshAppleMusicObservation()
+        }
+        .task(id: samplesAppleMusicProgress) {
+            if samplesAppleMusicProgress {
                 await state.appleMusic.sampleForegroundProgress()
             }
         }
@@ -59,11 +65,23 @@ struct PlaybackHomeView: View {
         }
     }
 
+    private var samplesAppleMusicProgress: Bool {
+        scenePhase == .active && state.selectedSource == .appleMusic && state.appleMusic.isAuthorized
+    }
+
     @ViewBuilder
     private var homeSections: some View {
-        if !state.appleMusic.isAuthorized {
+        if state.selectedSource == .appleMusic && !state.appleMusic.isAuthorized {
             Section("Apple Music") {
                 AppleMusicAccessRow(source: state.appleMusic)
+            }
+        } else if state.selectedSource == .spotifyAppRemote {
+            Section("Spotify") {
+                SpotifyQuickModeStatusRow(playback: state.spotifyQuick)
+            }
+        } else if let message = state.spotifyWeb.statusMessage, state.playback.phase != .active {
+            Section("Spotify") {
+                Text(message).foregroundStyle(.secondary)
             }
         }
         if !state.appleMusic.activitiesEnabled {
@@ -90,9 +108,14 @@ private struct PlaybackControlRow: View {
 
     var body: some View {
         if let playback = state.playback.playback, let track = state.playback.track,
-           state.appleMusic.isCurrent(track), let round = state.playback.round {
-            AppleMusicControls(source: state.appleMusic, playback: playback, track: track)
-                .id(round)
+           let round = state.playback.round {
+            if state.selectedSource == .appleMusic && state.appleMusic.isCurrent(track) {
+                AppleMusicControls(source: state.appleMusic, playback: playback, track: track)
+                    .id(round)
+            } else if state.selectedSource == .spotifyWeb && track.platform == .spotify {
+                SpotifyWebPlaybackControls(playback: state.spotifyWeb, state: playback, track: track)
+                    .id(round)
+            }
         }
     }
 }
@@ -103,17 +126,17 @@ private struct PlaybackTrackHeading: View {
     var showsRating = false
 
     var body: some View {
-        if state.appleMusic.isAuthorized {
-            heading
-        } else {
+        if state.selectedSource == .appleMusic && !state.appleMusic.isAuthorized {
             Text("Apple Music 未连接").foregroundStyle(.secondary)
+        } else {
+            heading
         }
     }
 
     @ViewBuilder
     private var heading: some View {
         let projection = state.playback
-        if state.appleMusic.waitingForEntry {
+        if state.selectedSource == .appleMusic && state.appleMusic.waitingForEntry {
             Text("等待 Apple Music 同步").foregroundStyle(.secondary)
         } else {
             switch projection.phase {
@@ -132,6 +155,10 @@ private struct PlaybackTrackHeading: View {
                         if showsRating, state.appleMusic.isCurrent(track), let round = projection.round {
                             Spacer()
                             AppleMusicRatingButton(source: state.appleMusic, track: track).id(round)
+                        } else if showsRating, state.selectedSource == .spotifyWeb,
+                                  track.platform == .spotify, let round = projection.round {
+                            Spacer()
+                            SpotifyWebFavoriteButton(playback: state.spotifyWeb, track: track).id(round)
                         }
                     }
                 }
@@ -151,7 +178,10 @@ private struct FullscreenPlaybackView: View {
             let projection = state.playback
             VStack(alignment: .leading, spacing: 24) {
                 PlaybackTrackHeading(state: state, showsRating: true)
-                if state.appleMusic.isAuthorized, !state.appleMusic.waitingForEntry, projection.phase == .active {
+                if state.selectedSource == .spotifyAppRemote && projection.isReconnecting {
+                    Text("Spotify 重连中").font(.footnote).foregroundStyle(.secondary)
+                }
+                if canShowLyrics && projection.phase == .active {
                     lyricContent(for: projection)
                 }
                 PlaybackControlRow(state: state)
@@ -187,6 +217,10 @@ private struct FullscreenPlaybackView: View {
                 if lyricSearch?.round != round { lyricSearch = nil }
             }
         }
+    }
+
+    private var canShowLyrics: Bool {
+        state.selectedSource != .appleMusic || (state.appleMusic.isAuthorized && !state.appleMusic.waitingForEntry)
     }
 
     @ViewBuilder

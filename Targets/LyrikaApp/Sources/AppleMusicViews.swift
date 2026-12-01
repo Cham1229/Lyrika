@@ -42,6 +42,15 @@ struct AppleMusicSettingsView: View {
         Form {
             Section("连接音乐") {
                 AppleMusicAccessRow(source: state.appleMusic)
+                if state.selectedSource != .appleMusic {
+                    Button("使用 Apple Music", systemImage: "music.note") {
+                        Task { await state.selectPlaybackSource(.appleMusic) }
+                    }
+                    .disabled(state.isSwitchingSource)
+                }
+                NavigationLink("Spotify") {
+                    SpotifyConnectionSettingsView(state: state)
+                }
             }
             Section("实时活动") {
                 LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
@@ -54,6 +63,25 @@ struct AppleMusicSettingsView: View {
             LyricsSearchSettingsSection(state: state)
         }
         .navigationTitle("设置")
+    }
+}
+
+@MainActor
+struct SpotifyConnectionSettingsView: View {
+    let state: AppState
+
+    var body: some View {
+        SpotifyQuickModeSettingsView(
+            playback: state.spotifyQuick,
+            isSelected: state.selectedSource == .spotifyAppRemote,
+            selectQuickMode: {
+                Task { await state.selectPlaybackSource(.spotifyAppRemote) }
+            }
+        ) {
+            SpotifyWebSettingsView(playback: state.spotifyWeb) {
+                await state.selectPlaybackSource(.spotifyWeb)
+            }
+        }
     }
 }
 
