@@ -145,9 +145,9 @@ private struct ResolveCandidate: Decodable {
     let translationContent: String?
 
     func makeCandidate(filter: LyricsLineFilter) -> LyricsCandidate? {
-        guard let parsed = Self.parse(format, content),
+        guard let parsed = Self.parse(format, content, filter: filter),
               parsed.lines.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return nil }
-        let lines = filter.markCredits(in: translatedLines(parsed))
+        let lines = filter.markCredits(in: translatedLines(parsed, filter: filter))
         let metadata = LyricsMetadata(
             provider: .customHTTP, serviceToken: token, title: title, artist: artist,
             duration: durationSeconds, hasWordByWord: lines.contains { !$0.isFilteredOut && $0.inlineSegments?.isEmpty == false },
@@ -163,7 +163,7 @@ private struct ResolveCandidate: Decodable {
         )
     }
 
-    private static func parse(_ format: String, _ content: String) -> Lyrics? {
+    private static func parse(_ format: String, _ content: String, filter: LyricsLineFilter) -> Lyrics? {
         switch LyricsFormat(rawValue: format) {
         case .lrc: return LRCParser.parse(content)
         case .ttml: return try? TTMLParser.parse(Data(content.utf8))
@@ -171,6 +171,9 @@ private struct ResolveCandidate: Decodable {
         case .qrc:
             guard let original = QRCParser.lyricContent(in: content) else { return nil }
             return Lyrics(format: .qrc, lines: QRCParser.parse(original))
+        case .krc:
+            guard let lines = try? KRCParser.parse(content, filter: filter) else { return nil }
+            return Lyrics(format: .krc, lines: lines)
         case .plain:
             let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
             let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -178,13 +181,13 @@ private struct ResolveCandidate: Decodable {
                     LyricsLine(index: index, startTime: 0, text: String(line))
                 }
             return Lyrics(format: .plain, lines: lines)
-        case .none, .lrcx, .krc: return nil
+        case .none, .lrcx: return nil
         }
     }
 
-    private func translatedLines(_ primary: Lyrics) -> [LyricsLine] {
+    private func translatedLines(_ primary: Lyrics, filter: LyricsLineFilter) -> [LyricsLine] {
         guard let translationFormat, let translationContent, primary.isSynced,
-              let translation = Self.parse(translationFormat, translationContent), translation.isSynced else {
+              let translation = Self.parse(translationFormat, translationContent, filter: filter), translation.isSynced else {
             return primary.lines
         }
         let translated = translation.lines.filter { !$0.text.isEmpty && !$0.isFilteredOut }

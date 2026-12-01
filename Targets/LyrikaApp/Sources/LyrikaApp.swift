@@ -23,7 +23,10 @@ struct LyrikaApp: App {
         configRefresher = repository.map { ConfigRefresher(repository: $0) }
         let engine = repository.map { repository in
             LyricsSearchEngine(
-                providers: [AMLLLyricsProvider(), NetEaseLyricsProvider(), QQMusicLyricsProvider(), LRCLIBProvider()],
+                providers: [
+                    AMLLLyricsProvider(), NetEaseLyricsProvider(), QQMusicLyricsProvider(),
+                    KugouLyricsProvider(), LRCLIBProvider(),
+                ],
                 repository: repository,
                 circuitSkipped: { provider in
                     playbackLogger.info("event=provider_circuit_skipped provider=\(provider.rawValue, privacy: .public)")
