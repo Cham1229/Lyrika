@@ -4,7 +4,7 @@
 
 ## 取得安装包
 
-1. 进入仓库的 **Actions → Build unsigned iOS IPA → Run workflow**，选择要验证的分支并运行。GitHub 要求手动工作流先存在于仓库默认分支，运行者需要写权限。[GitHub 手动运行工作流说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+1. 在 **Actions → Build unsigned iOS IPA** 找到目标提交的构建。向主分支或集成分支推送 iOS 工程变更会自动触发构建。工作流进入默认分支后，也可用 **Run workflow** 选择分支手动运行。[GitHub 手动运行工作流说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 2. 构建成功后，从运行详情的 **Artifacts** 下载 `Lyrika-unsigned`，解压外层 ZIP，取出 `Lyrika-unsigned.ipa`。IPA 内含 `Payload/Lyrika.app` 和 `Payload/Lyrika.app/PlugIns/LyrikaWidgetExtension.appex`。
 
 ## 用 Sideloadly 签名并安装

@@ -1,6 +1,18 @@
 name: Build unsigned iOS IPA
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'integration/**'
+    tags:
+      - 'v*'
+    paths:
+      - '.github/workflows/ios-build-ipa.yml'
+      - 'project.yml'
+      - 'Packages/**'
+      - 'Targets/**'
 
 permissions:
   contents: read
