@@ -55,20 +55,32 @@ struct LyrikaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PlaybackHomeView(state: state)
-                .task { await state.observePlayback() }
-                .task { await state.startPlayback() }
-                .onOpenURL { url in
-                    if url.isFileURL {
-                        Task { await state.openLyricsFile(url) }
-                    } else {
-                        _ = state.spotifyQuick.handleOpenURL(url)
-                    }
-                }
-                .task(id: scenePhase) {
-                    if scenePhase == .active { await refreshLyricsPolicy() }
-                }
+            #if DEBUG
+            if let fixture = PlaybackLayoutFixture.launchFixture {
+                fixture
+            } else {
+                playbackHome
+            }
+            #else
+            playbackHome
+            #endif
         }
+    }
+
+    private var playbackHome: some View {
+        PlaybackHomeView(state: state)
+            .task { await state.observePlayback() }
+            .task { await state.startPlayback() }
+            .onOpenURL { url in
+                if url.isFileURL {
+                    Task { await state.openLyricsFile(url) }
+                } else {
+                    _ = state.spotifyQuick.handleOpenURL(url)
+                }
+            }
+            .task(id: scenePhase) {
+                if scenePhase == .active { await refreshLyricsPolicy() }
+            }
     }
 
     private func refreshLyricsPolicy() async {

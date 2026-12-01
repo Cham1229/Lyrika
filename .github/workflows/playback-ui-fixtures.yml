@@ -1,0 +1,56 @@
+name: Capture playback UI fixtures
+
+on:
+  push:
+    branches:
+      - main
+      - 'integration/**'
+    paths:
+      - '.github/workflows/playback-ui-fixtures.yml'
+      - 'project.yml'
+      - 'Targets/LyrikaApp/Sources/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build Debug app for iPhone Simulator
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project Lyrika.xcodeproj -scheme Lyrika -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/LyrikaSimulator" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Capture fixed playback states
+        run: |
+          device=$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries | sort_by(.key) | reverse[] | .value[]
+              | select(.name == "iPhone 16")] | first.udid
+          ')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi \
+            --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          app="$RUNNER_TEMP/LyrikaSimulator/Build/Products/Debug-iphonesimulator/Lyrika.app"
+          xcrun simctl install "$device" "$app"
+          bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          mkdir -p "$RUNNER_TEMP/playback-ui"
+          for screen in home fullscreen settings; do
+            xcrun simctl launch --terminate-running-process "$device" "$bundle_id" --playback-layout-fixture "$screen"
+            sleep 3
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/playback-ui/$screen.png"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: playback-ui
+          path: ${{ runner.temp }}/playback-ui/*.png
+          if-no-files-found: error

@@ -18,24 +18,31 @@ private let sampleLyrics = Lyrics(format: .ttml, lines: [
 ])
 
 #Preview("首页 · 离线示例") {
-    NavigationStack {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PlaybackSourceBanner(source: "Apple Music", status: "未在播放", symbol: "pause.circle")
-                HomeSurfacePreviews(
-                    title: "晨光", line: "风从街角经过", detail: "脚步跟着天亮",
-                    image: nil, isOffline: true, activitiesEnabled: false
-                )
+    OfflinePlaybackPreview()
+}
+
+@MainActor
+private struct OfflinePlaybackPreview: View {
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    PlaybackSourceBanner(source: "Apple Music", status: "未在播放", symbol: "pause.circle")
+                    HomeSurfacePreviews(
+                        title: "晨光", line: "风从街角经过", detail: "脚步跟着天亮",
+                        image: nil, isOffline: true, activitiesEnabled: false
+                    )
+                }
+                .padding(20)
             }
-            .padding(20)
-        }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("Lyrika")
-        .safeAreaInset(edge: .bottom) {
-            MiniPlaybackBar(title: "未在播放", artist: nil, image: nil, openLyrics: {}) {
-                PlaybackTransportButtons(isPlaying: false, command: nil)
-            } source: {
-                Image(systemName: "music.note").frame(width: 44, height: 44)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Lyrika")
+            .safeAreaInset(edge: .bottom) {
+                MiniPlaybackBar(title: "未在播放", artist: nil, image: nil, openLyrics: {}) {
+                    PlaybackTransportButtons(isPlaying: false, command: nil)
+                } source: {
+                    Image(systemName: "music.note").frame(width: 44, height: 44)
+                }
             }
         }
     }
@@ -64,13 +71,42 @@ private let sampleLyrics = Lyrics(format: .ttml, lines: [
 }
 
 #Preview("设置 · 全屏歌词") {
-    NavigationStack {
-        Form {
-            FullscreenLyricsSettingsSection()
+    FullscreenSettingsPreview()
+}
+
+@MainActor
+private struct FullscreenSettingsPreview: View {
+    @State private var defaults = previewDefaults()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                FullscreenLyricsSettingsSection()
+            }
+            .navigationTitle("设置")
         }
-        .navigationTitle("设置")
+        .defaultAppStorage(defaults)
     }
-    .defaultAppStorage(previewDefaults())
+}
+
+@MainActor
+enum PlaybackLayoutFixture: String, View {
+    case home, fullscreen, settings
+
+    static var launchFixture: Self? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--playback-layout-fixture"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return Self(rawValue: arguments[index + 1])
+    }
+
+    var body: some View {
+        switch self {
+        case .home: OfflinePlaybackPreview()
+        case .fullscreen: FullscreenLyricsPreview()
+        case .settings: FullscreenSettingsPreview()
+        }
+    }
 }
 
 @MainActor
