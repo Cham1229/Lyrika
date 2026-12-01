@@ -6,6 +6,28 @@ import LyricsEngineKit
 import XCTest
 
 final class LRCLIBProviderTests: XCTestCase {
+    func testSearchEnginePublishesAnLRCLIBPlainResult() async throws {
+        let provider = LRCLIBProvider(httpClient: LRCLIBHTTPClient { request in
+            switch request.url?.path {
+            case "/api/get":
+                return try Self.response(to: request, status: 404)
+            default:
+                return try Self.response(to: request, body: #"""
+                [{"id":42,"trackName":"Signal","artistName":"Harbor","duration":125,"plainLyrics":"Static verse"}]
+                """#)
+            }
+        })
+        let repository = try ConfigRepository(appVersion: "0.1.0")
+        let engine = LyricsSearchEngine(providers: [provider], repository: repository)
+        let track = MusicTrack(platform: .appleMusic, ephemeralID: "signal", title: "Signal", artist: "Harbor", duration: 125)
+
+        let result = await engine.lookup(track)
+
+        guard case let .plain(lyrics) = result else { return XCTFail("Expected an unsynchronized presentation") }
+        XCTAssertEqual(lyrics.metadata.serviceToken, "42")
+        XCTAssertEqual(lyrics.lines.map(\.text), ["Static verse"])
+    }
+
     func testExactLookupSendsTrackSignatureAndProjectsSyncedLyrics() async throws {
         let provider = LRCLIBProvider(httpClient: LRCLIBHTTPClient { request in
             let url = try XCTUnwrap(request.url)

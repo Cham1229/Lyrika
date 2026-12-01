@@ -1,3 +1,5 @@
+import Foundation
+import LyricsEngineKit
 import LyrikaPlatformKit
 import OSLog
 import SwiftUI
@@ -11,6 +13,10 @@ private struct LyrikaEntry: TimelineEntry {
 
 private struct LyrikaTimelineProvider: TimelineProvider {
     private let logger = Logger(subsystem: "com.lyrika.app", category: "app-group")
+    private let configRepository = try? ConfigRepository(
+        appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0",
+        appGroupDirectory: AppGroupResolver.current.sharedDirectory
+    )
 
     func placeholder(in context: Context) -> LyrikaEntry {
         LyrikaEntry(date: .now, snapshot: nil)
@@ -26,6 +32,9 @@ private struct LyrikaTimelineProvider: TimelineProvider {
 
     private func currentEntry() -> LyrikaEntry {
         let date = Date()
+        if let revision = configRepository?.snapshot().configRevision {
+            logger.info("event=config_read revision=\(revision)")
+        }
         do {
             let snapshot = try CurrentPlaybackSnapshotReader().read()
             if let snapshot {
@@ -66,6 +75,7 @@ struct LyrikaWidget: Widget {
                         switch snapshot.lyrics {
                         case .loading: Text("歌词加载中")
                         case .timeline: Text("等待歌词开始")
+                        case .plain: Text("歌词仅在 App 中静态显示")
                         case .noMatch: Text("未找到歌词")
                         case .instrumental: Text("纯音乐")
                         case .failed: Text("歌词加载失败")

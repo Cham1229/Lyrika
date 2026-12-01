@@ -115,7 +115,7 @@ public actor LyricsSearchEngine {
             if let source = active[best.source] {
                 breakers[best.source]?.end(source.permit, outcome: .healthy, at: now(), policy: config.circuitBreaker)
             }
-            return .timeline(best.lyrics)
+            return best.lyrics.isSynced ? .timeline(best.lyrics) : .plain(best.lyrics)
         }
         if instrumental { return .instrumental }
         return anyFailure && !anyHealthy ? .failed : .noMatch

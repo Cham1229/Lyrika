@@ -1,19 +1,30 @@
 import SwiftUI
 import LyricsEngineKit
+import LyrikaPlatformKit
 import OSLog
 
 private let playbackLogger = Logger(subsystem: "com.lyrika.app", category: "playback")
+private let configLogger = Logger(subsystem: "com.lyrika.app", category: "remote-config")
 
 @main
 @MainActor
 struct LyrikaApp: App {
-    @State private var state = LyrikaApp.makeState()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var state: AppState
+    private let configRepository: ConfigRepository?
+    private let configRefresher: ConfigRefresher?
 
-    private static func makeState() -> AppState {
+    init() {
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
-        let engine = (try? ConfigRepository(appVersion: appVersion)).map { repository in
+        let repository = try? ConfigRepository(
+            appVersion: appVersion, appGroupDirectory: AppGroupResolver.current.directory
+        )
+        configRepository = repository
+        configRefresher = repository.map { ConfigRefresher(repository: $0) }
+        let engine = repository.map { repository in
             LyricsSearchEngine(
-                providers: [AMLLLyricsProvider()], repository: repository,
+                providers: [AMLLLyricsProvider(), NetEaseLyricsProvider(), LRCLIBProvider()],
+                repository: repository,
                 circuitSkipped: { provider in
                     playbackLogger.info("event=provider_circuit_skipped provider=\(provider.rawValue, privacy: .public)")
                 }
@@ -27,13 +38,31 @@ struct LyrikaApp: App {
                 "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
             )
         })
-        return AppState(coordinator: coordinator)
+        _state = State(initialValue: AppState(coordinator: coordinator))
     }
 
     var body: some Scene {
         WindowGroup {
             PlaybackHomeView(state: state)
                 .task { await state.observePlayback() }
+                .task(id: scenePhase) {
+                    if scenePhase == .active { await refreshLyricsPolicy() }
+                }
+        }
+    }
+
+    private func refreshLyricsPolicy() async {
+        guard let configRefresher,
+              let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/integration/lyrika-p0/config/lyrics-config.v1.json") else { return }
+        do {
+            try await configRefresher.refresh(from: endpoint)
+            if let revision = configRepository?.snapshot().configRevision {
+                configLogger.info("event=config_refreshed revision=\(revision)")
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            let problem = error as NSError
+            configLogger.error("event=config_refresh_failed domain=\(problem.domain, privacy: .public) code=\(problem.code)")
         }
     }
 }

@@ -4,7 +4,9 @@ import FoundationNetworking
 #endif
 
 /// Looks up LRCLIB lyrics using one remote policy snapshot.
-public struct LRCLIBProvider: Sendable {
+public struct LRCLIBProvider: LyricsProviderProtocol {
+    public let id: LyricProviderID = .lrclib
+
     public enum LookupResult: Equatable, Sendable {
         case synced(Lyrics)
         case plain(Lyrics)
@@ -24,13 +26,42 @@ public struct LRCLIBProvider: Sendable {
         self.httpClient = httpClient ?? Self.defaultHTTPClient
     }
 
+    public func search(
+        query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> [LyricsCandidate] {
+        let result: LookupResult
+        do {
+            result = try await lookup(
+                title: query.title, artist: query.artist, album: query.track.album,
+                duration: query.track.duration, config: config, fuzzyMatch: query.fuzzyMatch,
+                timeout: timeout
+            )
+        } catch let LookupError.httpStatus(status, _) {
+            throw LyricsProviderError.httpStatus(status)
+        }
+        switch result {
+        case let .synced(lyrics), let .plain(lyrics):
+            let metadata = lyrics.metadata
+            return [LyricsCandidate(
+                provider: id, serviceToken: metadata.serviceToken ?? "",
+                title: metadata.title ?? query.title, artist: metadata.artist ?? query.artist,
+                duration: metadata.duration ?? query.track.duration, inlineLyrics: lyrics
+            )]
+        case .instrumental:
+            throw LyricsProviderError.instrumental
+        case .noMatch:
+            return []
+        }
+    }
+
     public func lookup(
         title: String,
         artist: String,
         album: String? = nil,
         duration: TimeInterval? = nil,
         config: LyricsRemoteConfig,
-        fuzzyMatch: Bool = false
+        fuzzyMatch: Bool = false,
+        timeout: TimeInterval? = nil
     ) async throws -> LookupResult {
         guard let settings = config.providers.first(where: { $0.id == LyricProviderID.lrclib.rawValue }),
               settings.enabled,
@@ -46,13 +77,16 @@ public struct LRCLIBProvider: Sendable {
             URLQueryItem(name: "artist_name", value: settings.preferAliasedQuery ? (alias?.canonicalArtist ?? artist) : artist),
         ]
         let allowPlain = config.featureFlags.enablePlainLyricsFallback
-        let filter = try LineFilter(config.filter)
+        let filter = LyricsLineFilter(policy: config.filter)
+        let sourceTimeout = Double(settings.timeoutMS) / 1_000
+        let requestTimeout = min(timeout ?? sourceTimeout, sourceTimeout)
+        guard requestTimeout.isFinite, requestTimeout > 0 else { throw LyricsProviderError.timedOut }
         if let seconds = duration?.rounded(), (1...3600).contains(seconds) {
             let signature = query + [
                 URLQueryItem(name: "album_name", value: album ?? ""),
                 URLQueryItem(name: "duration", value: String(Int(seconds))),
             ]
-            let (data, response) = try await request(path: "/api/get", query: signature, timeoutMS: settings.timeoutMS)
+            let (data, response) = try await request(path: "/api/get", query: signature, timeout: requestTimeout)
             if response.statusCode == 200 {
                 let record = try JSONDecoder().decode(Record.self, from: data)
                 let result = record.result(allowPlain: allowPlain, filter: filter, score: 1, remoteURL: response.url)
@@ -61,7 +95,7 @@ public struct LRCLIBProvider: Sendable {
         }
 
         guard settings.maxCandidates > 0 else { return .noMatch }
-        let (data, response) = try await request(path: "/api/search", query: query, timeoutMS: settings.timeoutMS)
+        let (data, response) = try await request(path: "/api/search", query: query, timeout: requestTimeout)
         guard response.statusCode == 200 else { return .noMatch }
 
         let scorer = LyricsQualityScorer(
@@ -93,7 +127,7 @@ public struct LRCLIBProvider: Sendable {
     }
 
     private func request(
-        path: String, query: [URLQueryItem], timeoutMS: Int
+        path: String, query: [URLQueryItem], timeout: TimeInterval
     ) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         var components = URLComponents()
@@ -105,7 +139,7 @@ public struct LRCLIBProvider: Sendable {
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw LookupError.invalidURL }
 
-        var request = URLRequest(url: url, timeoutInterval: Double(timeoutMS) / 1_000)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("Lyrika/1.0 (https://github.com/Cham1229/Lyrika)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -134,14 +168,14 @@ public struct LRCLIBProvider: Sendable {
 
         var title: String? { trackName ?? name }
 
-        func result(allowPlain: Bool, filter: LineFilter, score: Double, remoteURL: URL?) -> LookupResult {
+        func result(allowPlain: Bool, filter: LyricsLineFilter, score: Double, remoteURL: URL?) -> LookupResult {
             if instrumental == true { return .instrumental }
 
             if let syncedLyrics {
                 let parsed = LRCParser.parse(syncedLyrics)
                 if parsed.lines.contains(where: { !$0.text.isEmpty }) {
                     return .synced(Lyrics(
-                        format: parsed.format, lines: filter.clean(parsed.lines), lrcOffsetMS: parsed.lrcOffsetMS,
+                        format: parsed.format, lines: filter.markCredits(in: parsed.lines), lrcOffsetMS: parsed.lrcOffsetMS,
                         metadata: metadata(score: score, remoteURL: remoteURL)
                     ))
                 }
@@ -155,7 +189,7 @@ public struct LRCLIBProvider: Sendable {
                     LyricsLine(index: index, startTime: 0, text: String(line))
                 }
             return .plain(Lyrics(
-                format: .plain, lines: filter.clean(lines),
+                format: .plain, lines: filter.markCredits(in: lines),
                 metadata: metadata(score: max(0, score - 0.5), remoteURL: remoteURL)
             ))
         }
@@ -165,34 +199,6 @@ public struct LRCLIBProvider: Sendable {
                 provider: .lrclib, serviceToken: id.map(String.init), title: title, artist: artistName,
                 album: albumName, duration: duration, qualityScore: score, remoteURL: remoteURL
             )
-        }
-    }
-
-    private struct LineFilter {
-        private let expressions: [NSRegularExpression]
-
-        init(_ policy: LyricsRemoteConfig.Filter) throws {
-            expressions = policy.enabledByDefault
-                ? try policy.patterns.map { try NSRegularExpression(pattern: $0, options: .caseInsensitive) }
-                : []
-        }
-
-        func clean(_ lines: [LyricsLine]) -> [LyricsLine] {
-            guard !expressions.isEmpty else { return lines }
-            let filtered = lines.map { original in
-                var line = original
-                let text = line.text.trimmingCharacters(in: .whitespaces)
-                if !text.isEmpty {
-                    let range = NSRange(text.startIndex..., in: text)
-                    line.isFilteredOut = expressions.contains { $0.firstMatch(in: text, range: range) != nil }
-                }
-                return line
-            }
-            // An empty pause does not make an otherwise hidden song usable.
-            let hasVisibleText = filtered.contains { line in
-                !line.isFilteredOut && !line.text.trimmingCharacters(in: .whitespaces).isEmpty
-            }
-            return hasVisibleText ? filtered : lines
         }
     }
 
