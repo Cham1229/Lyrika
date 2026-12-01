@@ -30,12 +30,14 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/LyrikaSimulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
       - name: Capture fixed playback states
+        timeout-minutes: 5
         run: |
-          device=$(xcrun simctl list devices available --json | jq -er '
-            [.devices | to_entries | sort_by(.key) | reverse[] | .value[]
-              | select(.name == "iPhone 16")] | first.udid
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk//./-}"
+          device=$(xcrun simctl list devices available --json | jq -er --arg runtime "$runtime" '
+            [.devices[$runtime][]? | select(.name == "iPhone 16")] | first.udid
           ')
-          xcrun simctl boot "$device"
+          echo "Starting iPhone 16 on iOS $sdk"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance light
           xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi \
