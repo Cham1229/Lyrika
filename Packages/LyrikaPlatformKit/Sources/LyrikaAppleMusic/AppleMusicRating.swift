@@ -7,7 +7,7 @@ struct AppleMusicRating {
     private let resource: String
     private let catalogID: String
 
-    init?(track: MusicTrack) {
+    init?(track: LyricsEngineKit.MusicTrack) {
         guard let key = track.stableKey, key.platform == .appleMusic else { return nil }
         if let id = key.rawExternalIDForAMLL {
             resource = "songs"

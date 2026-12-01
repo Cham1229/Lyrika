@@ -69,7 +69,7 @@ struct LiveActivityPermissionRow: View {
 struct AppleMusicControls: View {
     let source: AppleMusicPlayback
     let playback: PlaybackState
-    let track: MusicTrack
+    let track: LyricsEngineKit.MusicTrack
 
     var body: some View {
         HStack(spacing: 24) {

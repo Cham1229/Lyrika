@@ -26,7 +26,7 @@ public final class AppleMusicPlayback {
     private struct ResolvedTrack {
         let entry: AppleMusicTrackSnapshot
         let libraryAccess: Bool
-        let track: MusicTrack
+        let track: LyricsEngineKit.MusicTrack
         let localArtwork: UIImage?
     }
 
@@ -105,17 +105,17 @@ public final class AppleMusicPlayback {
         }
     }
 
-    public func isCurrent(_ track: MusicTrack) -> Bool {
+    public func isCurrent(_ track: LyricsEngineKit.MusicTrack) -> Bool {
         isAuthorized && !waitingForEntry && cachedTrack?.track == track
     }
 
-    public func localArtwork(for track: MusicTrack) -> UIImage? {
+    public func localArtwork(for track: LyricsEngineKit.MusicTrack) -> UIImage? {
         guard isAuthorized, MPMediaLibrary.authorizationStatus() == .authorized,
               isCurrent(track) else { return nil }
         return cachedTrack?.localArtwork
     }
 
-    public func run(_ command: Command, for track: MusicTrack) async {
+    public func run(_ command: Command, for track: LyricsEngineKit.MusicTrack) async {
         guard (await coordinator.connection).source == .appleMusic,
               MusicAuthorization.currentStatus == .authorized, isCurrent(track), !runningCommand else { return }
         let player = SystemMusicPlayer.shared
@@ -146,7 +146,7 @@ public final class AppleMusicPlayback {
         }
     }
 
-    public func favoriteStatus(for track: MusicTrack) async -> Bool? {
+    public func favoriteStatus(for track: LyricsEngineKit.MusicTrack) async -> Bool? {
         guard MusicAuthorization.currentStatus == .authorized, !ratingsUnavailable,
               let rating = AppleMusicRating(track: track) else { return nil }
         do {
@@ -157,7 +157,7 @@ public final class AppleMusicPlayback {
         }
     }
 
-    public func setFavorite(_ favorite: Bool, for track: MusicTrack) async -> Bool? {
+    public func setFavorite(_ favorite: Bool, for track: LyricsEngineKit.MusicTrack) async -> Bool? {
         guard MusicAuthorization.currentStatus == .authorized, !ratingsUnavailable,
               isCurrent(track), SystemMusicPlayer.shared.queue.currentEntry?.id == track.ephemeralID,
               let rating = AppleMusicRating(track: track) else { return nil }
@@ -230,7 +230,7 @@ public final class AppleMusicPlayback {
         commandFailed = false
     }
 
-    private static func snapshot(of entry: MusicPlayer.Queue.Entry) -> AppleMusicTrackSnapshot {
+    private static func snapshot(of entry: MusicKit.MusicPlayer.Queue.Entry) -> AppleMusicTrackSnapshot {
         let artworkURL = entry.artwork?.url(width: 160, height: 160)
         switch entry.item {
         case let .song(song):
