@@ -45,14 +45,7 @@ struct PlaybackHomeView: View {
                     }
             }
             .navigationTitle("Lyrika")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("使用帮助", systemImage: "questionmark.circle") { navigation.append(.help) }
-                    NavigationLink(value: PlaybackRoute.settings) {
-                        Label("设置", systemImage: "gearshape")
-                    }
-                }
-            }
+            .toolbar { dashboardToolbar }
             .navigationDestination(for: PlaybackRoute.self) { route in
                 switch route {
                 case .settings: PlaybackSettingsView(state: state)
@@ -89,6 +82,20 @@ struct PlaybackHomeView: View {
                 OfflineLyricsView(track: offlineTrack)
             } else {
                 ContentUnavailableView("离线歌词加载失败", systemImage: "music.note")
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var dashboardToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                navigation.append(.help)
+            } label: {
+                Label("使用帮助", systemImage: "questionmark.circle")
+            }
+            NavigationLink(value: PlaybackRoute.settings) {
+                Label("设置", systemImage: "gearshape")
             }
         }
     }
