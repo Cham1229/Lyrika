@@ -88,3 +88,27 @@ public struct AMLLLyricsProvider: Sendable {
         return nil
     }
 }
+
+extension AMLLLyricsProvider: LyricsProviderProtocol {
+    public var id: LyricProviderID { .amllTTML }
+
+    public func search(
+        query: LyricsSearchQuery, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> [LyricsCandidate] {
+        []
+    }
+
+    public func lookupDirect(
+        track: MusicTrack, config: LyricsRemoteConfig, timeout: TimeInterval
+    ) async throws -> Lyrics? {
+        guard enabled, config.amll.enabled,
+              let id = track.stableKey?.rawExternalIDForAMLL else { return nil }
+        let platform: Platform = track.platform == .appleMusic ? .appleMusic : .spotify
+        let source = Self(baseURLs: config.amll.baseURLs, timeout: timeout, httpClient: httpClient)
+        do {
+            return try await source.lookup(platform: platform, rawExternalID: id)
+        } catch let LookupError.httpStatus(status) {
+            throw LyricsProviderError.httpStatus(status)
+        }
+    }
+}
