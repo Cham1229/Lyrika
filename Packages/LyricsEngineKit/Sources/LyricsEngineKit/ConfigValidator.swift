@@ -56,7 +56,7 @@ struct ConfigValidator: Sendable {
 
         for pattern in policy.filter.patterns {
             do {
-                _ = try NSRegularExpression(pattern: pattern)
+                _ = try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
             } catch {
                 throw ConfigValidationError.invalidRegexPattern(pattern)
             }
