@@ -23,27 +23,29 @@ struct FullscreenPlaybackView: View {
             projection.round.map { ManualLyricsSearchContext(round: $0, track: track) }
         }
 
-        PlaybackArtworkReader(url: track?.artworkURL, localImage: track.flatMap { state.appleMusic.localArtwork(for: $0) }) {
-            image, palette in
-            FullscreenPlaybackLayout(
-                title: track?.title ?? state.selectedSource.title, artist: track?.artist, image: image, palette: palette,
-                showsTranslations: preferences.$showsTranslations, close: { dismiss() },
-                search: searchContext.map { context in { lyricSearch = context } }
-            ) {
-                if let context = searchContext {
-                    trackActions(context).id(context.round)
-                }
-            } lyrics: {
-                if track != nil {
-                    lyricContent(for: projection, accent: palette.accent)
-                        .id(projection.round)
-                } else {
-                    let status = state.sourceStatus
-                    Label(status.message, systemImage: status.symbol).foregroundStyle(.white.opacity(0.82))
-                }
-            } transport: {
-                PlaybackControls(state: state, prominent: true)
+        let cover = track == nil ? nil : state.artwork(for: projection)
+        let palette = cover?.palette ?? .fallback
+        FullscreenPlaybackLayout(
+            title: track?.title ?? state.selectedSource.title, artist: track?.artist,
+            image: cover?.image, palette: palette,
+            showsTranslations: preferences.$showsTranslations, close: { dismiss() },
+            search: searchContext.map { context in { lyricSearch = context } }
+        ) {
+            if let context = searchContext {
+                trackActions(context).id(context.round)
             }
+        } lyrics: {
+            if track != nil {
+                lyricContent(for: projection, accent: palette.accent)
+                    .id(projection.round)
+            } else {
+                let status = state.sourceStatus
+                Label(status.message, systemImage: status.symbol)
+                    .foregroundStyle(.white.opacity(0.82))
+                    .accessibilityIdentifier("fullscreen-playback-status")
+            }
+        } transport: {
+            PlaybackControls(state: state, prominent: true)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if state.openedLyricsFile != nil || state.lyricsFileOpenProblem != nil {
@@ -86,9 +88,9 @@ struct FullscreenPlaybackView: View {
         if state.playback.isReconnecting { return "Spotify 重连中" }
         switch state.selectedSource {
         case .appleMusic:
-            return state.appleMusic.commandFailed ? "Apple Music 未能完成播放操作。" : nil
+            return state.appleMusicStatus.commandFailed ? "Apple Music 未能完成播放操作。" : nil
         case .spotifyWeb:
-            return state.spotifyWeb.statusMessage
+            return state.spotifyWebStatus.statusMessage
         case .spotifyAppRemote:
             return "请在 Spotify 中控制播放"
         }
@@ -98,9 +100,9 @@ struct FullscreenPlaybackView: View {
     private func trackActions(_ context: ManualLyricsSearchContext) -> some View {
         switch state.selectedSource {
         case .appleMusic:
-            AppleMusicRatingButton(source: state.appleMusic, track: context.track)
+            AppleMusicRatingButton(state: state, track: context.track)
         case .spotifyWeb:
-            SpotifyWebFavoriteButton(playback: state.spotifyWeb, track: context.track)
+            SpotifyWebFavoriteButton(state: state, track: context.track)
         case .spotifyAppRemote:
             EmptyView()
         }

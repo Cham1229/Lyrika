@@ -1,5 +1,6 @@
 #if DEBUG
 import LyricsEngineKit
+import LyrikaPlatformKit
 import SwiftUI
 import UIKit
 
@@ -106,6 +107,34 @@ enum PlaybackLayoutFixture: String, View {
         case .fullscreen: FullscreenLyricsPreview()
         case .settings: FullscreenSettingsPreview()
         }
+    }
+}
+
+@MainActor
+struct PlaybackStateFixture: View {
+    @State private var state = AppState(
+        coordinator: PlaybackCoordinator(), acceptanceLogger: AcceptanceLogger(), initialSource: .spotifyWeb
+    )
+
+    static var isRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains("--playback-state-fixture")
+    }
+
+    var body: some View {
+        PlaybackHomeView(state: state, observesSystemPlayback: false)
+            .safeAreaInset(edge: .top) {
+                Button("报告空闲播放器") {
+                    Task {
+                        let connection = await state.coordinator.connection
+                        await state.coordinator.receive(.idle(observedAt: Date()), from: connection)
+                    }
+                }
+                .accessibilityIdentifier("report-idle-playback")
+            }
+            .task {
+                await state.coordinator.selectSource(.spotifyWeb)
+                await state.observePlayback()
+            }
     }
 }
 

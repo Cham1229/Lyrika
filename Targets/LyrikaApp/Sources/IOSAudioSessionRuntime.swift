@@ -21,6 +21,7 @@ final class IOSAudioSessionRuntime: NSObject, CXCallObserverDelegate {
 
     init(
         onInterruptionChanged: @escaping (Bool) -> Void,
+        onPhoneCallChanged: @escaping (Bool) -> Void = { _ in },
         onRouteChanged: @escaping (Bool) -> Void = { _ in },
         onResample: @escaping () -> Void
     ) {
@@ -38,6 +39,7 @@ final class IOSAudioSessionRuntime: NSObject, CXCallObserverDelegate {
         self.events = events
         super.init()
 
+        onPhoneCallChanged(callActive)
         callObserver.setDelegate(self, queue: .main)
         events.yield(.session(.phoneCallActive(Self.hasActiveCall(callObserver))))
         let notifications = NotificationCenter.default
@@ -67,6 +69,7 @@ final class IOSAudioSessionRuntime: NSObject, CXCallObserverDelegate {
                 let event: AudioSessionCoordinator.Event
                 switch systemEvent {
                 case .session(let sessionEvent):
+                    if case let .phoneCallActive(active) = sessionEvent { onPhoneCallChanged(active) }
                     event = sessionEvent
                 case .route(let current):
                     guard current != route else { continue }

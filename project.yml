@@ -129,10 +129,24 @@ targets:
       - package: LyrikaPlatformKit
         product: LyrikaPlatformKit
 
+  LyrikaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Targets/LyrikaUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app.uitests
+    dependencies:
+      - target: Lyrika
+
 schemes:
   Lyrika:
     build:
       targets:
         Lyrika: all
+    test:
+      config: Debug
+      targets: [LyrikaUITests]
     archive:
       config: Release

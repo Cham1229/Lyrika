@@ -11,12 +11,14 @@ private let configLogger = Logger(subsystem: "com.lyrika.app", category: "remote
 @MainActor
 struct LyrikaApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    private let runtime = LyrikaRuntime.shared
+    private var runtime: LyrikaRuntime { .shared }
 
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if let fixture = PlaybackLayoutFixture.launchFixture {
+            if PlaybackStateFixture.isRequested {
+                PlaybackStateFixture()
+            } else if let fixture = PlaybackLayoutFixture.launchFixture {
                 fixture
             } else {
                 playbackHome
@@ -64,10 +66,6 @@ final class LyrikaRuntime {
         configRefresher = repository.map { ConfigRefresher(repository: $0) }
         let engine = repository.map { repository in
             LyricsSearchEngine(
-                providers: [
-                    AMLLLyricsProvider(), NetEaseLyricsProvider(), QQMusicLyricsProvider(),
-                    KugouLyricsProvider(), LRCLIBProvider(),
-                ],
                 repository: repository,
                 circuitSkipped: { provider in
                     playbackLogger.info("event=provider_circuit_skipped provider=\(provider.rawValue, privacy: .public)")

@@ -80,7 +80,7 @@ final class LyricsLiveActivityService {
     init(coordinator: PlaybackCoordinator, recordEvent: @escaping (String, PlaybackProjection?, String) -> Void) {
         self.coordinator = coordinator
         self.recordEvent = recordEvent
-        let defaults = AppGroupResolver.current.groupID.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        let defaults = LyrikaSettingsStore.current.defaults
         self.defaults = defaults
         isEnabled = defaults.object(forKey: "lyrika.v1.la.enabled") as? Bool ?? true
         autoKeepAlive = defaults.object(forKey: "lyrika.v1.la.autoKeepAlive") as? Bool ?? true

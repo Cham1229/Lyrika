@@ -7,9 +7,11 @@ import UIKit
 @MainActor
 struct PlaybackHomeView: View {
     let state: AppState
+    var observesSystemPlayback = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @AppStorage("lyrika.v1.skippedAppleMusicOnboarding") private var skippedAppleMusicOnboarding = false
+    @AppStorage(LyrikaSettingsStore.skippedAppleMusicOnboardingKey, store: LyrikaSettingsStore.current.defaults)
+    private var skippedAppleMusicOnboarding = false
     @AppStorage(FullscreenLyricsPreferences.launchKey, store: FullscreenLyricsPreferences.store)
     private var opensFullscreenOnLaunch = false
     @State private var pendingFullscreenOnLaunch: Bool?
@@ -22,12 +24,13 @@ struct PlaybackHomeView: View {
     private enum PlaybackRoute: Hashable { case settings, appleMusic, spotify, help }
 
     private var showsOnboarding: Bool {
-        state.selectedSource == .appleMusic && state.appleMusic.authorization == .notDetermined
+        state.selectedSource == .appleMusic && state.appleMusicStatus.authorization == .notDetermined
             && !skippedAppleMusicOnboarding
     }
 
     private var samplesAppleMusicProgress: Bool {
-        scenePhase == .active && state.selectedSource == .appleMusic && state.appleMusic.isAuthorized
+        observesSystemPlayback && scenePhase == .active
+            && state.selectedSource == .appleMusic && state.appleMusicStatus.isAuthorized
     }
 
     var body: some View {
@@ -36,6 +39,7 @@ struct PlaybackHomeView: View {
         .modifier(AcceptanceTimestampOverlay(projection: state.playback))
         #endif
         .onChange(of: showsOnboarding, initial: true) { _, needsOnboarding in
+            guard observesSystemPlayback else { return }
             if pendingFullscreenOnLaunch == nil { pendingFullscreenOnLaunch = opensFullscreenOnLaunch }
             if pendingFullscreenOnLaunch == true && !needsOnboarding {
                 pendingFullscreenOnLaunch = false
@@ -43,17 +47,20 @@ struct PlaybackHomeView: View {
             }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            guard observesSystemPlayback else { return }
             state.setSceneActive(phase == .active)
         }
         .onChange(of: showsFullscreen) { _, visible in
+            guard observesSystemPlayback else { return }
             state.surfaces.liveActivity.setFullscreenVisible(visible)
         }
-        .onChange(of: state.appleMusic.isAuthorized) { _, _ in
+        .onChange(of: state.appleMusicStatus.isAuthorized) { _, _ in
+            guard observesSystemPlayback else { return }
             state.refreshAppleMusicObservation()
         }
         .task(id: samplesAppleMusicProgress) {
             if samplesAppleMusicProgress {
-                await state.appleMusic.sampleForegroundProgress()
+                await state.sampleAppleMusicForegroundProgress()
             }
         }
         .onOpenURL(perform: handleOpenURL)
@@ -114,20 +121,17 @@ struct PlaybackHomeView: View {
 
     private var dashboardScreen: some View {
         let track = state.displayedTrack
-        return PlaybackArtworkReader(
-            url: track?.artworkURL, localImage: track.flatMap { state.appleMusic.localArtwork(for: $0) }
-        ) { image, _ in
-            dashboard(image: image)
-                .safeAreaInset(edge: .bottom) {
-                    MiniPlaybackBar(title: track?.title ?? miniStatus, artist: track?.artist, image: image) {
-                        showsFullscreen = true
-                    } controls: {
-                        PlaybackControls(state: state)
-                    } source: {
-                        musicAppButton
-                    }
+        let image = track == nil ? nil : state.artwork(for: state.playback)?.image
+        return dashboard(image: image)
+            .safeAreaInset(edge: .bottom) {
+                MiniPlaybackBar(title: track?.title ?? miniStatus, artist: track?.artist, image: image) {
+                    showsFullscreen = true
+                } controls: {
+                    PlaybackControls(state: state)
+                } source: {
+                    musicAppButton
                 }
-        }
+            }
     }
 
     private func dashboardToolbar() -> some ToolbarContent {
@@ -196,27 +200,29 @@ struct PlaybackHomeView: View {
         guard !state.isSwitchingSource else { return nil }
         switch state.selectedSource {
         case .appleMusic:
-            switch state.appleMusic.authorization {
-            case .notDetermined where !state.appleMusic.requestingAuthorization:
-                return ("连接 Apple Music", { Task { await state.appleMusic.requestAuthorization() } })
+            let status = state.appleMusicStatus
+            switch status.authorization {
+            case .notDetermined where !status.requestingAuthorization:
+                return ("连接 Apple Music", { Task { await state.requestAppleMusicAuthorization() } })
             case .denied:
                 return ("打开系统设置", {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 })
             default:
-                return state.appleMusic.isAuthorized ? nil : ("连接设置", { navigation.append(.appleMusic) })
+                return status.isAuthorized ? nil : ("连接设置", { navigation.append(.appleMusic) })
             }
         case .spotifyAppRemote:
-            if state.spotifyQuick.availability == .available {
-                switch state.spotifyQuick.status {
-                case .reconnecting: return ("重连 Spotify", { state.spotifyQuick.retry() })
-                case .needsAuthorization: return ("重新授权", { state.spotifyQuick.retry() })
+            let connection = state.spotifyQuickStatus
+            if connection.availability == .available {
+                switch connection.status {
+                case .reconnecting: return ("重连 Spotify", state.retrySpotifyQuickMode)
+                case .needsAuthorization: return ("重新授权", state.retrySpotifyQuickMode)
                 default: break
                 }
             }
             return state.displayedTrack == nil ? ("连接设置", { navigation.append(.spotify) }) : nil
         case .spotifyWeb:
-            if state.spotifyWeb.statusMessage != nil {
+            if state.spotifyWebStatus.statusMessage != nil {
                 return ("连接设置", { navigation.append(.spotify) })
             }
             return nil
@@ -297,36 +303,31 @@ extension PlaybackSource {
 
 @MainActor
 extension AppState {
-    var displayedTrack: LyricsEngineKit.MusicTrack? {
-        guard !isSwitchingSource, playback.phase == .active,
-              let track = playback.track, track.platform == selectedSource.platform else { return nil }
-        if selectedSource == .appleMusic && !appleMusic.isCurrent(track) { return nil }
-        return track
-    }
-
     var sourceStatus: (message: String, symbol: String) {
         if isSwitchingSource { return ("正在切换音乐源", "arrow.left.arrow.right") }
         switch selectedSource {
         case .appleMusic:
-            switch appleMusic.authorization {
+            let status = appleMusicStatus
+            switch status.authorization {
             case .authorized: break
             case .notDetermined:
-                return appleMusic.requestingAuthorization
+                return status.requestingAuthorization
                     ? ("正在等待授权", "hourglass")
                     : ("连接后即可同步当前曲目", "link.badge.plus")
             case .denied: return ("Apple Music 访问权限已关闭", "exclamationmark.circle")
             case .restricted: return ("此设备限制了 Apple Music 访问", "exclamationmark.circle")
             @unknown default: return ("Apple Music 权限不可用", "exclamationmark.circle")
             }
-            if appleMusic.waitingForEntry { return ("等待 Apple Music 同步", "arrow.clockwise") }
-            if appleMusic.commandFailed { return ("Apple Music 未能完成播放操作", "exclamationmark.circle") }
+            if status.waitingForEntry { return ("等待 Apple Music 同步", "arrow.clockwise") }
+            if status.commandFailed { return ("Apple Music 未能完成播放操作", "exclamationmark.circle") }
         case .spotifyAppRemote:
-            switch spotifyQuick.availability {
+            let connection = spotifyQuickStatus
+            switch connection.availability {
             case .missingClientID: return ("此版本未配置快捷模式，请使用完整模式", "exclamationmark.circle")
             case .spotifyNotInstalled: return ("未安装 Spotify，可使用完整模式", "exclamationmark.circle")
             case .available: break
             }
-            switch spotifyQuick.status {
+            switch connection.status {
             case .idle: return ("Spotify 未连接", "link.badge.plus")
             case .authorizing: return ("正在授权 Spotify", "hourglass")
             case .connecting: return ("正在连接 Spotify", "arrow.clockwise")
@@ -335,7 +336,7 @@ extension AppState {
             case .connected: break
             }
         case .spotifyWeb:
-            if let message = spotifyWeb.statusMessage { return (message, "exclamationmark.circle") }
+            if let message = spotifyWebStatus.statusMessage { return (message, "exclamationmark.circle") }
         }
 
         switch playback.phase {

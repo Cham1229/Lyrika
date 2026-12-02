@@ -7,6 +7,24 @@ import LyrikaSpotifyWeb
 import XCTest
 
 final class SpotifyWebSessionTests: XCTestCase {
+    func testExistingAuthorizationSurvivesRestartFromAppGroupCredentials() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let http = RecordingHTTPClient { _ in (204, [:], "") }
+        let legacyKeychain = MemoryCredentialStore(testCredentials())
+        let first = SpotifyWebSession(
+            http: http, store: SpotifyWebCredentialFileStore(appGroupDirectory: directory, legacyKeychain: legacyKeychain)
+        )
+        let originalClientID = try await first.clientID
+        XCTAssertEqual(originalClientID, "test-client")
+
+        let restarted = SpotifyWebSession(
+            http: http, store: SpotifyWebCredentialFileStore(appGroupDirectory: directory, legacyKeychain: MemoryCredentialStore())
+        )
+        let restartedClientID = try await restarted.clientID
+        XCTAssertEqual(restartedClientID, "test-client")
+    }
+
     func testPKCEValidatesCallbackBeforeExchangingCodeAndStoresSession() async throws {
         let http = RecordingHTTPClient { request in
             XCTAssertEqual(request.url?.absoluteString, "https://accounts.spotify.com/api/token")

@@ -3,25 +3,39 @@ import ImageIO
 import LyricsEngineKit
 import LyrikaPlatformKit
 import LyrikaSnapshotWriter
+import Observation
 import OSLog
+import UIKit
 import UniformTypeIdentifiers
 import WidgetKit
 
 @MainActor
+@Observable
 final class PlaybackSnapshotPublication {
-    private static let premiumNoticeKey = "lyrika.v1.widget.showNotPremiumToast"
     private struct ArtworkRequest: Equatable {
         let round: PlaybackRound
-        let url: URL
+        let url: URL?
     }
 
     private let writer = CurrentPlaybackSnapshotWriter()
     private let logger = Logger(subsystem: "com.lyrika.app", category: "app-group")
-    private var observation: Task<Void, Never>?
-    private var artworkTask: Task<Void, Never>?
-    private var artworkRequest: ArtworkRequest?
-    private var widgetSnapshot: CurrentPlaybackSnapshot?
-    private var widgetLine: String?
+    private let coordinator: PlaybackCoordinator
+    private let localArtwork: @MainActor (MusicTrack) -> UIImage?
+    private let spotifyArtwork: @MainActor (PlaybackRound) async throws -> Data?
+    @ObservationIgnored private var observation: Task<Void, Never>?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var artworkRequest: ArtworkRequest?
+    @ObservationIgnored private var wasReconnecting = false
+    @ObservationIgnored private var widgetSnapshot: CurrentPlaybackSnapshot?
+    @ObservationIgnored private var widgetLine: String?
+    @ObservationIgnored var artworkDidChange: (() -> Void)?
+    private var cover: (request: ArtworkRequest, value: PlaybackCover)?
+
+    func artwork(for projection: PlaybackProjection) -> PlaybackCover? {
+        guard let cover, cover.request.round == projection.round, cover.request.url == projection.track?.artworkURL
+        else { return nil }
+        return cover.value
+    }
 
     func refreshWidget(using projection: PlaybackProjection) async throws {
         if let snapshot = try await writer.publish(projection) {
@@ -32,14 +46,18 @@ final class PlaybackSnapshotPublication {
     }
 
     func setWidgetPremiumNotice(_ visible: Bool) {
-        guard let groupID = AppGroupResolver.current.groupID,
-              let defaults = UserDefaults(suiteName: groupID),
-              defaults.bool(forKey: Self.premiumNoticeKey) != visible else { return }
-        defaults.set(visible, forKey: Self.premiumNoticeKey)
+        guard let settings = LyrikaSettingsStore.shared, settings.showsWidgetPremiumNotice != visible else { return }
+        settings.showsWidgetPremiumNotice = visible
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    init(coordinator: PlaybackCoordinator) {
+    init(
+        coordinator: PlaybackCoordinator, localArtwork: @escaping @MainActor (MusicTrack) -> UIImage?,
+        spotifyArtwork: @escaping @MainActor (PlaybackRound) async throws -> Data?
+    ) {
+        self.coordinator = coordinator
+        self.localArtwork = localArtwork
+        self.spotifyArtwork = spotifyArtwork
         // The app keeps this subscriber for its lifetime, including background observations.
         observation = Task { [weak self] in
             for await projection in await coordinator.projections() {
@@ -64,20 +82,43 @@ final class PlaybackSnapshotPublication {
         }
 
         let request: ArtworkRequest?
-        if let round = projection.round, let url = projection.track?.artworkURL {
-            request = ArtworkRequest(round: round, url: url)
+        if let round = projection.round, let track = projection.track {
+            request = ArtworkRequest(round: round, url: track.artworkURL)
         } else {
             request = nil
         }
-        guard request != artworkRequest else { return }
+        let retryCoverAfterReconnect = wasReconnecting && !projection.isReconnecting && cover == nil
+            && request?.url == nil && projection.track?.platform == .spotify
+        wasReconnecting = projection.isReconnecting
+        guard request != artworkRequest || retryCoverAfterReconnect else { return }
         artworkRequest = request
         artworkTask?.cancel()
-        guard let request else { return }
-        artworkTask = Task { [weak self] in
+        if cover != nil {
+            cover = nil
+            artworkDidChange?()
+        }
+        guard let request, let track = projection.track else { return }
+        let local = request.url == nil ? localArtwork(track) : nil
+        artworkTask = Task { [weak self, coordinator, spotifyArtwork] in
             do {
-                let jpeg = try await ArtworkThumbnail.load(from: request.url)
+                let jpeg: Data
+                if let url = request.url {
+                    jpeg = try await ArtworkThumbnail.load(from: url)
+                } else if let local, let bytes = local.jpegData(compressionQuality: 0.85) {
+                    jpeg = try ArtworkThumbnail.makeJPEG(from: bytes)
+                } else if track.platform == .spotify, let bytes = try await spotifyArtwork(request.round) {
+                    jpeg = try ArtworkThumbnail.makeJPEG(from: bytes)
+                } else {
+                    return
+                }
+                let current = await coordinator.projection
                 try Task.checkCancellation()
-                guard let self, self.artworkRequest == request else { return }
+                guard let self, self.artworkRequest == request, request.round == current.round,
+                      request.url == current.track?.artworkURL else { return }
+                if let value = PlaybackCover(jpeg: jpeg) {
+                    self.cover = (request, value)
+                    self.artworkDidChange?()
+                }
                 if let snapshot = try await self.writer.publishArtwork(jpeg, for: request.round, source: request.url) {
                     self.didPublish(snapshot)
                 }
@@ -124,7 +165,10 @@ private enum ArtworkThumbnail {
             data = bytes
         }
         try Task.checkCancellation()
+        return try makeJPEG(from: data)
+    }
 
+    static func makeJPEG(from data: Data) throws -> Data {
         let thumbnailOptions = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

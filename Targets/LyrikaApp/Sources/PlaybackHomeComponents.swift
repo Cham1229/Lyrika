@@ -23,6 +23,7 @@ struct PlaybackSourceBanner: View {
                     Text(status).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home-playback-status")
             }
             if let actionTitle, let action {
                 Button(actionTitle, action: action).buttonStyle(.bordered)
@@ -248,5 +249,6 @@ struct MiniPlaybackBar<Transport: View, Source: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("打开全屏歌词")
+        .accessibilityIdentifier("open-fullscreen-lyrics")
     }
 }

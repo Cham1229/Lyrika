@@ -92,9 +92,8 @@ struct LyrikaTimelineProvider<Intent: WidgetConfigurationIntent>: AppIntentTimel
     }
 
     private func entry(content: WidgetPlaybackContent, at date: Date, options: LyrikaWidgetOptions) -> LyrikaWidgetEntry {
-        let defaults = AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) }
         let showsPremiumNotice = content.track?.platform == .spotify
-            && defaults?.bool(forKey: "lyrika.v1.widget.showNotPremiumToast") == true
+            && LyrikaSettingsStore.shared?.showsWidgetPremiumNotice == true
         return LyrikaWidgetEntry(date: date, content: content, options: options, showsPremiumNotice: showsPremiumNotice)
     }
 }

@@ -1,17 +1,16 @@
-import LyrikaAppleMusic
 import LyricsEngineKit
 import SwiftUI
 
 @MainActor
 struct AppleMusicRatingButton: View {
-    let source: AppleMusicPlayback
+    let state: AppState
     let track: MusicTrack
     @State private var isFavorite: Bool?
     @State private var updating = false
 
     var body: some View {
         Group {
-            if let isFavorite, !source.ratingsUnavailable {
+            if let isFavorite, !state.appleMusicStatus.ratingsUnavailable {
                 Button {
                     Task { await update(wasFavorite: isFavorite) }
                 } label: {
@@ -24,7 +23,7 @@ struct AppleMusicRatingButton: View {
         }
         .task(id: track.stableKey) {
             isFavorite = nil
-            let value = await source.favoriteStatus(for: track)
+            let value = await state.appleMusicFavoriteStatus(for: track)
             guard !Task.isCancelled else { return }
             isFavorite = value
         }
@@ -34,6 +33,6 @@ struct AppleMusicRatingButton: View {
         guard !updating else { return }
         updating = true
         defer { updating = false }
-        isFavorite = await source.setFavorite(!wasFavorite, for: track)
+        isFavorite = await state.setAppleMusicFavorite(!wasFavorite, for: track)
     }
 }

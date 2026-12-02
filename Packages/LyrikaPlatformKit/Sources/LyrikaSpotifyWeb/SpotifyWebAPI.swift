@@ -18,19 +18,28 @@ public enum SpotifyWebControl: String, Sendable {
 public struct SpotifyWebAPI: Sendable {
     private let http: any HTTPClientProtocol
     private let session: SpotifyWebSession
+    private let isPhoneCallActive: @Sendable () async -> Bool
     let now: @Sendable () -> Date
 
     public init(
         http: any HTTPClientProtocol, session: SpotifyWebSession,
+        isPhoneCallActive: @escaping @Sendable () async -> Bool = { false },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.http = http
         self.session = session
+        self.isPhoneCallActive = isPhoneCallActive
         self.now = now
     }
 
     public func playback() async throws -> PlaybackObservation {
-        let (data, status) = try await request("GET", path: "/v1/me/player")
+        guard !(await isPhoneCallActive()) else { throw URLError(.callIsActive) }
+        let response: Result<(Data, Int), Error>
+        do { response = .success(try await request("GET", path: "/v1/me/player")) }
+        catch { response = .failure(error) }
+        try Task.checkCancellation()
+        guard !(await isPhoneCallActive()) else { throw URLError(.callIsActive) }
+        let (data, status) = try response.get()
         let observedAt = now()
         if status == 204 { return .idle(observedAt: observedAt) }
         guard let sample = try? JSONDecoder().decode(PlayerState.self, from: data) else {

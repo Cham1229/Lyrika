@@ -1,5 +1,6 @@
 import Foundation
 import LyricsEngineKit
+import LyrikaPlatformKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,7 +11,8 @@ struct AcceptanceDiagnosticsSection: View {
     @State private var isExporting = false
     @State private var exportFailed = false
     #if DEBUG
-    @AppStorage(AcceptanceTimestampOverlay.preference, store: .standard) private var showsTimestamp = false
+    @AppStorage(LyrikaSettingsStore.diagnosticTimestampKey, store: LyrikaSettingsStore.current.defaults)
+    private var showsTimestamp = false
     #endif
 
     var body: some View {
@@ -59,9 +61,9 @@ private struct AcceptanceLogDocument: FileDocument {
 #if DEBUG
 @MainActor
 struct AcceptanceTimestampOverlay: ViewModifier {
-    static let preference = "lyrika.v1.debugOverlayEnabled"
     let projection: PlaybackProjection
-    @AppStorage(AcceptanceTimestampOverlay.preference, store: .standard) private var isEnabled = false
+    @AppStorage(LyrikaSettingsStore.diagnosticTimestampKey, store: LyrikaSettingsStore.current.defaults)
+    private var isEnabled = false
 
     private static let clockFormat: DateFormatter = {
         let formatter = DateFormatter()

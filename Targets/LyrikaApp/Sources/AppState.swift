@@ -5,16 +5,18 @@ import LyrikaAppleMusic
 import LyrikaPlatformKit
 import LyrikaSpotifyAppRemote
 import LyrikaSpotifyWeb
+import MusicKit
 
 @MainActor
 @Observable
 final class AppState {
     let coordinator: PlaybackCoordinator
     let acceptanceLogger: AcceptanceLogger
+    private let settings: LyrikaSettingsStore
     private let snapshotPublication: PlaybackSnapshotPublication
-    let appleMusic: AppleMusicPlayback
-    let spotifyQuick: SpotifyAppRemotePlayback
-    let spotifyWeb: SpotifyWebPlayback
+    private let appleMusic: AppleMusicPlayback
+    private let spotifyQuick: SpotifyAppRemotePlayback
+    private let spotifyWeb: SpotifyWebPlayback
     private(set) var playback = PlaybackProjection()
     private(set) var selectedSource: PlaybackSource
     private(set) var isSwitchingSource = false
@@ -31,21 +33,30 @@ final class AppState {
     @ObservationIgnored private var showFloatingLyrics: (@MainActor (ActionType, OpenPlayerType) async throws -> Void)?
     @ObservationIgnored private var queryFloatingLyrics: (@MainActor () -> Bool)?
 
-    private static let sourcePreference = "lyrika.v1.playbackSource"
-
-    init(coordinator: PlaybackCoordinator, acceptanceLogger: AcceptanceLogger) {
+    init(coordinator: PlaybackCoordinator, acceptanceLogger: AcceptanceLogger, initialSource: PlaybackSource? = nil) {
+        let settings = LyrikaSettingsStore(defaults: LyrikaSettingsStore.current.defaults, legacyDefaults: .standard)
+        self.settings = settings
         self.coordinator = coordinator
         self.acceptanceLogger = acceptanceLogger
-        snapshotPublication = PlaybackSnapshotPublication(coordinator: coordinator)
-        appleMusic = AppleMusicPlayback(coordinator: coordinator) { authorized in
+        let appleMusic = AppleMusicPlayback(coordinator: coordinator) { authorized in
             acceptanceLogger.record("auth_return", source: .appleMusic, detail: ["authorized": String(authorized)])
         }
-        spotifyQuick = SpotifyAppRemotePlayback(coordinator: coordinator, transport: SpotifyAppRemoteTransport())
+        self.appleMusic = appleMusic
+        let spotifyQuick = SpotifyAppRemotePlayback(coordinator: coordinator, transport: SpotifyAppRemoteTransport())
+        self.spotifyQuick = spotifyQuick
+        snapshotPublication = PlaybackSnapshotPublication(coordinator: coordinator) { [weak appleMusic] track in
+            appleMusic?.localArtwork(for: track)
+        } spotifyArtwork: { [weak spotifyQuick] round in
+            try await spotifyQuick?.artworkJPEG(for: round)
+        }
         spotifyWeb = SpotifyWebPlayback(coordinator: coordinator) {
             acceptanceLogger.record("auth_return", source: .spotifyWeb)
         }
-        let saved = UserDefaults.standard.string(forKey: Self.sourcePreference)
-        selectedSource = saved.flatMap(PlaybackSource.init(rawValue:)) ?? .appleMusic
+        selectedSource = initialSource ?? settings.selectedSource
+        snapshotPublication.artworkDidChange = { [weak self] in
+            guard let self else { return }
+            surfaces.receive(playback)
+        }
     }
 
     deinit {
@@ -77,6 +88,79 @@ final class AppState {
         startAppleObservation()
     }
 
+    var displayedTrack: LyricsEngineKit.MusicTrack? {
+        guard !isSwitchingSource, playback.phase == .active,
+              let track = playback.track, track.platform == selectedSource.platform else { return nil }
+        if selectedSource == .appleMusic && !appleMusic.isCurrent(track) { return nil }
+        return track
+    }
+
+    var appleMusicStatus: (
+        authorization: MusicAuthorization.Status, isAuthorized: Bool, requestingAuthorization: Bool,
+        waitingForEntry: Bool, runningCommand: Bool, commandFailed: Bool, ratingsUnavailable: Bool
+    ) {
+        (appleMusic.authorization, appleMusic.isAuthorized, appleMusic.requestingAuthorization,
+         appleMusic.waitingForEntry, appleMusic.runningCommand, appleMusic.commandFailed, appleMusic.ratingsUnavailable)
+    }
+
+    var spotifyQuickStatus: (availability: SpotifyAppRemoteAvailability, status: SpotifyAppRemotePlayback.Status) {
+        (spotifyQuick.availability, spotifyQuick.status)
+    }
+
+    var spotifyWebStatus: (
+        clientID: String?, isAuthorizing: Bool, isSendingControl: Bool, requiresPremium: Bool,
+        settingsMessage: String?, statusMessage: String?
+    ) {
+        (spotifyWeb.clientID, spotifyWeb.isAuthorizing, spotifyWeb.isSendingControl, spotifyWeb.requiresPremium,
+         spotifyWeb.settingsMessage, spotifyWeb.statusMessage)
+    }
+
+    func sampleAppleMusicForegroundProgress() async {
+        await appleMusic.sampleForegroundProgress()
+    }
+
+    func setPhoneCallActive(_ active: Bool) {
+        spotifyWeb.setPhoneCallActive(active)
+    }
+
+    func requestAppleMusicAuthorization() async {
+        await appleMusic.requestAuthorization()
+    }
+
+    func retrySpotifyQuickMode() {
+        spotifyQuick.retry()
+    }
+
+    func loadSpotifyWebConnection() async {
+        await spotifyWeb.loadConnection()
+    }
+
+    func authorizeSpotifyWeb(clientID: String) async {
+        if await spotifyWeb.authorize(clientID: clientID) {
+            await selectPlaybackSource(.spotifyWeb)
+        }
+    }
+
+    func disconnectSpotifyWeb() async {
+        await spotifyWeb.disconnect()
+    }
+
+    func appleMusicFavoriteStatus(for track: LyricsEngineKit.MusicTrack) async -> Bool? {
+        await appleMusic.favoriteStatus(for: track)
+    }
+
+    func setAppleMusicFavorite(_ isFavorite: Bool, for track: LyricsEngineKit.MusicTrack) async -> Bool? {
+        await appleMusic.setFavorite(isFavorite, for: track)
+    }
+
+    func spotifyWebFavoriteStatus(for track: LyricsEngineKit.MusicTrack) async throws -> Bool {
+        try await spotifyWeb.isSaved(track)
+    }
+
+    func setSpotifyWebFavorite(_ isFavorite: Bool, for track: LyricsEngineKit.MusicTrack) async throws {
+        try await spotifyWeb.setSaved(isFavorite, track: track)
+    }
+
     func setSceneActive(_ active: Bool) {
         surfaces.liveActivity.setSceneActive(active)
         spotifyQuick.setSceneActive(active)
@@ -100,7 +184,7 @@ final class AppState {
         playback = PlaybackProjection()
         surfaces.receive(playback)
         selectedSource = source
-        UserDefaults.standard.set(source.rawValue, forKey: Self.sourcePreference)
+        settings.selectedSource = source
 
         switch source {
         case .appleMusic:
@@ -132,6 +216,10 @@ final class AppState {
         }
     }
 
+    func artwork(for projection: PlaybackProjection) -> PlaybackCover? {
+        snapshotPublication.artwork(for: projection)
+    }
+
     func openLyricsFile(_ url: URL) async {
         let id = UUID()
         lyricsFileOpenID = id
@@ -149,6 +237,11 @@ final class AppState {
 
     func dismissOpenedLyricsFile() {
         openedLyricsFile = nil
+    }
+
+    func importLyricsFile(_ url: URL, for round: PlaybackRound) async throws {
+        let file = try await LocalLyricsFile.read(url)
+        try await file.bind(to: round, in: coordinator)
     }
 
     func bindOpenedLyricsFile(for round: PlaybackRound) async {

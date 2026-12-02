@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 struct SpotifyWebFavoriteButton: View {
-    let playback: SpotifyWebPlayback
+    let state: AppState
     let track: MusicTrack
     @State private var saved: Bool?
     @State private var pending = false
@@ -56,7 +56,7 @@ struct SpotifyWebFavoriteButton: View {
         pending = true
         problem = nil
         defer { pending = false }
-        do { saved = try await playback.isSaved(track) }
+        do { saved = try await state.spotifyWebFavoriteStatus(for: track) }
         catch is CancellationError { return }
         catch { problem = SpotifyWebPlayback.message(for: error) }
     }
@@ -67,7 +67,7 @@ struct SpotifyWebFavoriteButton: View {
         problem = nil
         defer { pending = false }
         do {
-            try await playback.setSaved(value, track: track)
+            try await state.setSpotifyWebFavorite(value, for: track)
             saved = value
         } catch is CancellationError {
             return

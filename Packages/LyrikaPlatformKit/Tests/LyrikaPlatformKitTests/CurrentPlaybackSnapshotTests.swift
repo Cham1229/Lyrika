@@ -5,6 +5,27 @@ import LyrikaPlatformKit
 import LyrikaSnapshotWriter
 
 final class CurrentPlaybackSnapshotTests: XCTestCase {
+    func testAppleMusicLocalCoverWithoutURLReachesTheSharedSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PlaybackCoordinator()
+        let writer = CurrentPlaybackSnapshotWriter(directory: directory)
+        let reader = CurrentPlaybackSnapshotReader(directory: directory)
+        let track = MusicTrack(platform: .appleMusic, ephemeralID: "local-track", title: "Local track", artist: "Artist")
+        let sample = PlaybackState(status: .paused, rawPosition: 0, observedAt: Date(), source: .musicKitState)
+        await coordinator.receive(.track(track, sample), from: coordinator.connection)
+        let projection = await coordinator.projection
+        let round = try XCTUnwrap(projection.round)
+        try await writer.publish(projection)
+
+        let cover = Data([0xff, 0xd8, 0x41, 0xff, 0xd9])
+        try await writer.publishArtwork(cover, for: round)
+
+        let snapshot = try XCTUnwrap(reader.read())
+        XCTAssertEqual(snapshot.track?.title, "Local track")
+        XCTAssertEqual(snapshot.artworkJPEG, cover)
+    }
+
     func testEquivalentPlaybackSamplesRefreshTheSnapshotAtABoundedRate() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

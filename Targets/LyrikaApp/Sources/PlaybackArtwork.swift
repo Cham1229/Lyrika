@@ -41,40 +41,15 @@ struct PlaybackPalette {
     }
 }
 
-@MainActor
-struct PlaybackArtworkReader<Content: View>: View {
-    let url: URL?
-    let localImage: UIImage?
-    @ViewBuilder let content: (UIImage?, PlaybackPalette) -> Content
+struct PlaybackCover {
+    let image: UIImage
+    let palette: PlaybackPalette
 
-    @State private var loaded: LoadedArtwork?
-
-    private struct ArtworkIdentity: Equatable {
-        let url: URL?
-        let localImage: ObjectIdentifier?
-    }
-
-    private struct LoadedArtwork {
-        let identity: ArtworkIdentity
-        let image: UIImage
-        let palette: PlaybackPalette
-    }
-
-    var body: some View {
-        let identity = ArtworkIdentity(url: url, localImage: localImage.map { ObjectIdentifier($0) })
-        let current = loaded?.identity == identity ? loaded : nil
-
-        content(current?.image ?? localImage, current?.palette ?? .fallback)
-            .task(id: identity) {
-                loaded = nil
-                if let localImage {
-                    loaded = LoadedArtwork(identity: identity, image: localImage, palette: .from(localImage))
-                } else if let url, let (data, response) = try? await URLSession.shared.data(from: url),
-                          !Task.isCancelled, let response = response as? HTTPURLResponse,
-                          (200..<300).contains(response.statusCode), let image = UIImage(data: data) {
-                    loaded = LoadedArtwork(identity: identity, image: image, palette: .from(image))
-                }
-            }
+    @MainActor
+    init?(jpeg: Data) {
+        guard let image = UIImage(data: jpeg) else { return nil }
+        self.image = image
+        self.palette = .from(image)
     }
 }
 

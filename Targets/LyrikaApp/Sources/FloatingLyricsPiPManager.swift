@@ -86,9 +86,9 @@ final class FloatingLyricsPiPManager {
         }
     }
 
-    func updatePlayback(_ projection: PlaybackProjection, localArtwork: UIImage? = nil) {
+    func updatePlayback(_ projection: PlaybackProjection, cover: PlaybackCover? = nil) {
         content.playback = projection
-        content.localArtwork = localArtwork
+        content.cover = cover
         refreshEnvironment()
     }
 

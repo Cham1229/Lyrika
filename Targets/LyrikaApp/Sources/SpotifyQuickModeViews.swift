@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 struct SpotifyQuickModeSettingsView<FullMode: View>: View {
-    let playback: SpotifyAppRemotePlayback
+    let state: AppState
     let isSelected: Bool
     let selectQuickMode: () -> Void
     @ViewBuilder let fullMode: () -> FullMode
@@ -12,9 +12,9 @@ struct SpotifyQuickModeSettingsView<FullMode: View>: View {
         Form {
             Section("客户端连接") {
                 Button("快捷模式", systemImage: "bolt") { selectQuickMode() }
-                    .disabled(isSelected || playback.availability != .available)
-                if isSelected || playback.availability != .available {
-                    SpotifyQuickModeStatusRow(playback: playback)
+                    .disabled(isSelected || state.spotifyQuickStatus.availability != .available)
+                if isSelected || state.spotifyQuickStatus.availability != .available {
+                    SpotifyQuickModeStatusRow(state: state)
                 }
             }
             Section {
@@ -27,16 +27,17 @@ struct SpotifyQuickModeSettingsView<FullMode: View>: View {
 
 @MainActor
 struct SpotifyQuickModeStatusRow: View {
-    let playback: SpotifyAppRemotePlayback
+    let state: AppState
 
     var body: some View {
-        switch playback.availability {
+        let connection = state.spotifyQuickStatus
+        switch connection.availability {
         case .spotifyNotInstalled:
             Text("未安装 Spotify，可使用完整模式").foregroundStyle(.secondary)
         case .missingClientID:
             Text("此版本未配置 Spotify 快捷模式的 Client ID").foregroundStyle(.secondary)
         case .available:
-            switch playback.status {
+            switch connection.status {
             case .idle:
                 Text("Spotify 未连接").foregroundStyle(.secondary)
             case .authorizing:
@@ -49,10 +50,10 @@ struct SpotifyQuickModeStatusRow: View {
                 HStack {
                     Text("Spotify 重连中").foregroundStyle(.secondary)
                     Spacer()
-                    Button("重连") { playback.retry() }
+                    Button("重连", action: state.retrySpotifyQuickMode)
                 }
             case .needsAuthorization:
-                Button("重新授权 Spotify") { playback.retry() }
+                Button("重新授权 Spotify", action: state.retrySpotifyQuickMode)
             }
         }
     }

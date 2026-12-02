@@ -68,7 +68,7 @@ struct FloatingLyricsPreferences: Equatable {
     var jumpBackApp: FloatingLyricsMusicApp
 
     static var store: UserDefaults {
-        AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        LyrikaSettingsStore.current.defaults
     }
 
     init(store: UserDefaults) {

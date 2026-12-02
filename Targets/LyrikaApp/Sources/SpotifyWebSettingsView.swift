@@ -3,11 +3,11 @@ import SwiftUI
 
 @MainActor
 struct SpotifyWebSettingsView: View {
-    let playback: SpotifyWebPlayback
-    let onConnected: () async -> Void
+    let state: AppState
     @State private var clientID = ""
 
     var body: some View {
+        let playback = state.spotifyWebStatus
         Form {
             Section {
                 TextField("Client ID", text: $clientID)
@@ -29,13 +29,11 @@ struct SpotifyWebSettingsView: View {
                     LabeledContent("已授权") {
                         Text(connectedClientID).lineLimit(1).truncationMode(.middle)
                     }
-                    Button("使用完整模式") { Task { await onConnected() } }
-                    Button("断开授权", role: .destructive) { Task { await playback.disconnect() } }
+                    Button("使用完整模式") { Task { await state.selectPlaybackSource(.spotifyWeb) } }
+                    Button("断开授权", role: .destructive) { Task { await state.disconnectSpotifyWeb() } }
                 }
                 Button(playback.clientID == nil ? "连接 Spotify" : "重新授权") {
-                    Task {
-                        if await playback.authorize(clientID: clientID) { await onConnected() }
-                    }
+                    Task { await state.authorizeSpotifyWeb(clientID: clientID) }
                 }
                 .disabled(clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || playback.isAuthorizing)
                 if playback.isAuthorizing { ProgressView("正在等待 Spotify 授权") }
@@ -46,8 +44,8 @@ struct SpotifyWebSettingsView: View {
         }
         .navigationTitle("Spotify 完整模式")
         .task {
-            await playback.loadConnection()
-            if clientID.isEmpty, let saved = playback.clientID { clientID = saved }
+            await state.loadSpotifyWebConnection()
+            if clientID.isEmpty, let saved = state.spotifyWebStatus.clientID { clientID = saved }
         }
     }
 }

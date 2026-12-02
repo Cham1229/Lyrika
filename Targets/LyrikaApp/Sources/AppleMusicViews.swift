@@ -1,22 +1,21 @@
-import LyrikaAppleMusic
 import MusicKit
 import SwiftUI
 import UIKit
 
 @MainActor
 struct AppleMusicAccessRow: View {
-    let source: AppleMusicPlayback
+    let state: AppState
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        switch source.authorization {
+        switch state.appleMusicStatus.authorization {
         case .authorized:
             LabeledContent("Apple Music", value: "已授权")
         case .notDetermined:
             Button("连接 Apple Music") {
-                Task { await source.requestAuthorization() }
+                Task { await state.requestAppleMusicAuthorization() }
             }
-            .disabled(source.requestingAuthorization)
+            .disabled(state.appleMusicStatus.requestingAuthorization)
         case .denied:
             Text("允许访问 Apple Music 后即可同步歌曲信息和歌词。")
                 .foregroundStyle(.secondary)
@@ -45,7 +44,7 @@ struct PlaybackSettingsView: View {
                     AppleMusicConnectionSettingsView(state: state)
                 } label: {
                     sourceRow("Apple Music", icon: "music.note", selected: state.selectedSource == .appleMusic,
-                              detail: state.appleMusic.isAuthorized ? "已授权" : "待连接")
+                              detail: state.appleMusicStatus.isAuthorized ? "已授权" : "待连接")
                 }
                 NavigationLink {
                     SpotifyConnectionSettingsView(state: state)
@@ -113,7 +112,7 @@ struct AppleMusicConnectionSettingsView: View {
     var body: some View {
         Form {
             Section("访问权限") {
-                AppleMusicAccessRow(source: state.appleMusic)
+                AppleMusicAccessRow(state: state)
             }
             Section("当前音源") {
                 if state.selectedSource == .appleMusic {
@@ -154,15 +153,13 @@ struct SpotifyConnectionSettingsView: View {
 
     var body: some View {
         SpotifyQuickModeSettingsView(
-            playback: state.spotifyQuick,
+            state: state,
             isSelected: state.selectedSource == .spotifyAppRemote,
             selectQuickMode: {
                 Task { await state.selectPlaybackSource(.spotifyAppRemote) }
             }
         ) {
-            SpotifyWebSettingsView(playback: state.spotifyWeb) {
-                await state.selectPlaybackSource(.spotifyWeb)
-            }
+            SpotifyWebSettingsView(state: state)
         }
     }
 }

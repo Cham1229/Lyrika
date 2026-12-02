@@ -24,6 +24,25 @@ public actor LyricsSearchEngine {
     private var breakers: [LyricProviderID: SourceCircuitBreaker] = [:]
     private var configuredCustomHTTPProvider: CustomHTTPProvider?
 
+    /// Builds the standard provider set. Tests and alternate hosts can replace the HTTP transport.
+    public init(
+        repository: ConfigRepository, httpClient: (any HTTPClientProtocol)? = nil,
+        circuitSkipped: @escaping @Sendable (LyricProviderID) -> Void = { _ in }
+    ) {
+        let standardClient = httpClient ?? URLSessionHTTPClient()
+        self.init(
+            providers: [
+                AMLLLyricsProvider(httpClient: standardClient),
+                NetEaseLyricsProvider(httpClient: standardClient),
+                QQMusicLyricsProvider(httpClient: standardClient),
+                KugouLyricsProvider(httpClient: httpClient),
+                LRCLIBProvider(httpClient: httpClient),
+            ],
+            repository: repository,
+            circuitSkipped: circuitSkipped
+        )
+    }
+
     public init(
         providers: [any LyricsProviderProtocol], repository: ConfigRepository,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -430,13 +449,11 @@ private struct SearchSource: Sendable {
             return [ManualLyricsCandidate(candidate: candidate, matchScore: 1, query: original)]
         }
 
-        let ordered = provider.id == .customHTTP ? Array(queries.prefix(1))
-            : preferAliasedQuery ? Array(queries.dropFirst()) + queries.prefix(1) : queries
         let scorer = LyricsQualityScorer(queries: queries, policy: config.scoring)
         var results: [String: ManualLyricsCandidate] = [:]
         var successfulQuery = false
         var lastError: Error?
-        for query in ordered {
+        for query in orderedQueries(queries) {
             do {
                 let candidates = try await provider.searchForSelection(query: query, config: config, timeout: budget.remainingTime())
                 successfulQuery = true
@@ -463,13 +480,10 @@ private struct SearchSource: Sendable {
         queries: [LyricsSearchQuery], scorer: LyricsQualityScorer, config: LyricsRemoteConfig,
         budget: SourceSearchBudget, emit: (Lyrics, Double) throws -> Void
     ) async -> SourceSearchOutcome {
-        // One v1 request already carries the original names and their aliases.
-        let ordered = provider.id == .customHTTP ? Array(queries.prefix(1))
-            : preferAliasedQuery ? Array(queries.dropFirst()) + queries.prefix(1) : queries
         var fetched: Set<String> = []
         var foundLyrics = false
         var outcome = SourceSearchOutcome.healthy
-        for query in ordered {
+        for query in orderedQueries(queries) {
             do {
                 let candidates = try await provider.search(
                     query: query, config: config, timeout: budget.remainingTime()
@@ -505,6 +519,13 @@ private struct SearchSource: Sendable {
             }
         }
         return foundLyrics ? .healthy : outcome
+    }
+
+    private func orderedQueries(_ queries: [LyricsSearchQuery]) -> [LyricsSearchQuery] {
+        // One custom HTTP request carries both the original names and aliases.
+        if provider.id == .customHTTP { return Array(queries.prefix(1)) }
+        if preferAliasedQuery { return Array(queries.dropFirst()) + queries.prefix(1) }
+        return queries
     }
 }
 

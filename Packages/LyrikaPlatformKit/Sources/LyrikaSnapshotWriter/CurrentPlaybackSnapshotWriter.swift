@@ -24,7 +24,7 @@ public actor CurrentPlaybackSnapshotWriter {
     }
 
     @discardableResult
-    public func publishArtwork(_ jpeg: Data, for round: PlaybackRound, source: URL) throws -> CurrentPlaybackSnapshot? {
+    public func publishArtwork(_ jpeg: Data, for round: PlaybackRound, source: URL? = nil) throws -> CurrentPlaybackSnapshot? {
         guard let latest, latest.round == round, latest.track?.artworkURL == source else { return nil }
         guard !jpeg.isEmpty, jpeg.count <= 128 * 1024 else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         if artwork?.jpeg != jpeg { artwork = (UUID(), jpeg) }

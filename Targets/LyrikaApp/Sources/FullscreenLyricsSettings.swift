@@ -67,7 +67,7 @@ struct FullscreenLyricsPreferences: DynamicProperty {
     static let launchKey = "lyrika.v1.fullscreen.opensOnLaunch"
 
     static var store: UserDefaults {
-        AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        LyrikaSettingsStore.current.defaults
     }
 
     @AppStorage(FullscreenLyricsPreferences.launchKey) var opensOnLaunch = false

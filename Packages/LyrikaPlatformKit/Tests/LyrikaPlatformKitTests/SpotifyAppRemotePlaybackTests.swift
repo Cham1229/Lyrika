@@ -5,6 +5,60 @@ import XCTest
 
 @MainActor
 final class SpotifyAppRemotePlaybackTests: XCTestCase {
+    func testQuickModeProvidesCoverForTheCurrentPlaybackRound() async throws {
+        let coordinator = PlaybackCoordinator()
+        let transport = TestAppRemoteTransport()
+        let cover = Data([0xff, 0xd8, 0x41, 0xff, 0xd9])
+        transport.coverForTrack = { track in track.title == "A" ? cover : nil }
+        let playback = SpotifyAppRemotePlayback(coordinator: coordinator, transport: transport)
+        let connection = await coordinator.selectSource(.spotifyAppRemote)
+        playback.setSceneActive(true)
+        playback.start(connection: connection)
+        defer { playback.stop() }
+
+        try transport.send(.playback(sample("A", position: 1, at: Date())), attempt: 0)
+        let current = await waitForProjection(coordinator) { $0.track?.title == "A" }
+        let round = try XCTUnwrap(current?.round)
+        let loaded = try await playback.artworkJPEG(for: round)
+
+        XCTAssertEqual(loaded, cover)
+    }
+
+    func testQuickModeDiscardsDelayedCoverWhenTheSameTrackReturns() async throws {
+        let coordinator = PlaybackCoordinator()
+        let transport = TestAppRemoteTransport()
+        let playback = SpotifyAppRemotePlayback(coordinator: coordinator, transport: transport)
+        let connection = await coordinator.selectSource(.spotifyAppRemote)
+        playback.setSceneActive(true)
+        playback.start(connection: connection)
+        defer { playback.stop() }
+
+        let now = Date()
+        try transport.send(.playback(sample("A", position: 1, at: now)), attempt: 0)
+        let first = await waitForProjection(coordinator) { $0.track?.title == "A" }
+        let originalRound = try XCTUnwrap(first?.round)
+        let response = AsyncStream.makeStream(of: Data.self)
+        defer { response.continuation.finish() }
+        let requested = expectation(description: "cover requested for the first playback round")
+        transport.coverForTrack = { _ in
+            requested.fulfill()
+            for await cover in response.stream { return cover }
+            return nil
+        }
+        let delayed = Task { try await playback.artworkJPEG(for: originalRound) }
+        await fulfillment(of: [requested], timeout: 2)
+
+        try transport.send(.playback(sample("B", position: 1, at: now + 1)), attempt: 0)
+        _ = await waitForProjection(coordinator) { $0.track?.title == "B" }
+        try transport.send(.playback(sample("A", position: 1, at: now + 2)), attempt: 0)
+        let current = await waitForProjection(coordinator) { $0.track?.title == "A" }
+        XCTAssertNotEqual(try XCTUnwrap(current?.round), originalRound)
+        response.continuation.yield(Data([0xff, 0xd8, 0x41, 0xff, 0xd9]))
+
+        let staleCover = try await delayed.value
+        XCTAssertNil(staleCover)
+    }
+
     func testSameTrackReconnectKeepsLyricsAndUsesFreshPosition() async throws {
         let now = Date(timeIntervalSince1970: 1_000)
         let transport = TestAppRemoteTransport()
@@ -181,6 +235,7 @@ private final class TestAppRemoteTransport: SpotifyAppRemoteTransporting {
     var hasAccessToken = true
     var onConnect: (() -> Void)?
     var queriedPlayback: PlaybackObservation?
+    var coverForTrack: (MusicTrack) async throws -> Data? = { _ in nil }
     private(set) var controls: [SpotifyAppRemoteControl] = []
     private(set) var listening = false
     var authorizing: Bool { authorization != nil }
@@ -204,6 +259,10 @@ private final class TestAppRemoteTransport: SpotifyAppRemoteTransporting {
     func playback() async throws -> PlaybackObservation {
         guard listening, let queriedPlayback else { throw SpotifyAppRemoteActionError.disconnected }
         return queriedPlayback
+    }
+    func artworkJPEG(for track: MusicTrack) async throws -> Data? {
+        guard listening else { throw SpotifyAppRemoteActionError.disconnected }
+        return try await coverForTrack(track)
     }
     func control(_ command: SpotifyAppRemoteControl) async throws {
         guard listening else { throw SpotifyAppRemoteActionError.disconnected }

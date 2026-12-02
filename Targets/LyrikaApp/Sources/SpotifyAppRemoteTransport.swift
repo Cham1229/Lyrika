@@ -92,6 +92,10 @@ final class SpotifyAppRemoteTransport: SpotifyAppRemoteTransporting {
         return try await session.playback()
     }
 
+    func artworkJPEG(for track: MusicTrack) async throws -> Data? {
+        try await session?.artworkJPEG(for: track)
+    }
+
     func control(_ command: SpotifyAppRemoteControl) async throws {
         guard let session else { throw SpotifyAppRemoteActionError.disconnected }
         try await session.control(command)
@@ -117,6 +121,7 @@ private final class SpotifyAppRemoteSession: NSObject,
     private let remote: SPTAppRemote
     private var receive: (@MainActor (SpotifyAppRemoteEvent) -> Void)?
     private var receivedPush = false
+    private var trackForArtwork: (track: any SPTAppRemoteTrack, observedAt: Date)?
 
     init(configuration: SPTConfiguration, token: String, receive: @escaping @MainActor (SpotifyAppRemoteEvent) -> Void) {
         remote = SPTAppRemote(configuration: configuration, logLevel: .none)
@@ -131,6 +136,7 @@ private final class SpotifyAppRemoteSession: NSObject,
     func disconnect() {
         // Clear callbacks before disconnecting so in-flight SDK work cannot publish.
         receive = nil
+        trackForArtwork = nil
         remote.delegate = nil
         remote.playerAPI?.delegate = nil
         if remote.isConnected { remote.playerAPI?.unsubscribe(toPlayerState: nil) }
@@ -174,10 +180,21 @@ private final class SpotifyAppRemoteSession: NSObject,
     func playback() async throws -> PlaybackObservation {
         guard remote.isConnected, let player = remote.playerAPI else { throw SpotifyAppRemoteActionError.disconnected }
         let requestedAt = Date()
-        return try await request({ player.getPlayerState($0) }) { result in
-            guard let state = result as? SPTAppRemotePlayerState else { return nil }
-            return Self.observation(state, source: .intentRefresh, at: requestedAt)
+        return try await request({ player.getPlayerState($0) }) { [weak self] result in
+            guard let self, let state = result as? SPTAppRemotePlayerState else { return nil }
+            return self.observation(state, source: .intentRefresh, at: requestedAt)
         }
+    }
+
+    func artworkJPEG(for track: MusicTrack) async throws -> Data? {
+        guard remote.isConnected, let api = remote.imageAPI, let item = trackForArtwork?.track,
+              item.uri == track.ephemeralID else { return nil }
+        let jpeg: Data = try await request({ callback in
+            api.fetchImage(forItem: item, with: CGSize(width: 200, height: 200), callback: callback)
+        }) { result in
+            (result as? UIImage)?.jpegData(compressionQuality: 0.85)
+        }
+        return jpeg
     }
 
     func control(_ command: SpotifyAppRemoteControl) async throws {
@@ -223,13 +240,16 @@ private final class SpotifyAppRemoteSession: NSObject,
     }
 
     private func publish(_ state: SPTAppRemotePlayerState, source: PlaybackSampleSource) {
-        receive?(.playback(Self.observation(state, source: source, at: Date())))
+        receive?(.playback(observation(state, source: source, at: Date())))
     }
 
-    private static func observation(
+    private func observation(
         _ state: SPTAppRemotePlayerState, source: PlaybackSampleSource, at date: Date
     ) -> PlaybackObservation {
         let item = state.track
+        if date >= (trackForArtwork?.observedAt ?? .distantPast) {
+            trackForArtwork = (item, date)
+        }
         guard !item.uri.isEmpty else { return .idle(observedAt: date) }
         let track = MusicTrack(
             platform: .spotify, stableKey: PlatformTrackKey(platform: .spotify, rawID: item.uri),

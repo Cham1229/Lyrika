@@ -177,13 +177,8 @@ final class LyricsSearchTests: XCTestCase {
 
     func testFiveSourcesKeepDisplayingLyricsWithTwoUnavailableProviders() async throws {
         let transport = FiveSourceOutageTransport()
-        let coordinator = try makeCoordinator([
-            AMLLLyricsProvider(httpClient: transport),
-            NetEaseLyricsProvider(httpClient: transport),
-            QQMusicLyricsProvider(httpClient: transport),
-            KugouLyricsProvider(httpClient: transport),
-            LRCLIBProvider(httpClient: transport),
-        ])
+        let engine = LyricsSearchEngine(repository: try temporaryRepository(), httpClient: transport)
+        let coordinator = PlaybackCoordinator(searchEngine: engine)
 
         for round in 1...5 {
             let projection = await play(coordinator, id: "\(round)")

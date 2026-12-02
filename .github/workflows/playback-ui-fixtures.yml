@@ -9,6 +9,8 @@ on:
       - '.github/workflows/playback-ui-fixtures.yml'
       - 'project.yml'
       - 'Targets/LyrikaApp/Sources/**'
+      - 'Targets/LyrikaUITests/**'
+      - 'Packages/**'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +31,8 @@ jobs:
           xcodebuild build -project Lyrika.xcodeproj -scheme Lyrika -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/LyrikaSimulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-      - name: Capture fixed playback states
+      - name: Boot iPhone Simulator
+        id: simulator
         timeout-minutes: 12
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
@@ -39,6 +42,20 @@ jobs:
           ')
           echo "Starting iPhone 16 on iOS $sdk"
           xcrun simctl bootstatus "$device" -b
+          echo "udid=$device" >> "$GITHUB_OUTPUT"
+      - name: Verify playback states and navigation
+        timeout-minutes: 10
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild test -project Lyrika.xcodeproj -scheme Lyrika -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/LyrikaSimulator" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Capture fixed playback states
+        env:
+          device: ${{ steps.simulator.outputs.udid }}
+        run: |
           app="$RUNNER_TEMP/LyrikaSimulator/Build/Products/Debug-iphonesimulator/Lyrika.app"
           echo "Installing the Debug app"
           xcrun simctl install "$device" "$app"

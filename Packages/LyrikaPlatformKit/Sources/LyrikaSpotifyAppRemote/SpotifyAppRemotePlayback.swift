@@ -131,6 +131,18 @@ public final class SpotifyAppRemotePlayback {
         await coordinator.receive(observation, from: connection)
     }
 
+    public func artworkJPEG(for round: PlaybackRound) async throws -> Data? {
+        guard let connection, let attempt else { return nil }
+        let projection = await coordinator.projection
+        guard self.connection == connection, self.attempt == attempt, !projection.isReconnecting,
+              projection.round == round, let track = projection.track else { return nil }
+        let cover = try await transport.artworkJPEG(for: track)
+        let currentRound = await coordinator.projection.round
+        try Task.checkCancellation()
+        guard self.connection == connection, self.attempt == attempt, currentRound == round else { return nil }
+        return cover
+    }
+
     public func runControl(_ command: SpotifyAppRemoteControl) async throws {
         guard let connection, await coordinator.connection == connection, let attempt, status == .connected else {
             throw SpotifyAppRemoteActionError.disconnected

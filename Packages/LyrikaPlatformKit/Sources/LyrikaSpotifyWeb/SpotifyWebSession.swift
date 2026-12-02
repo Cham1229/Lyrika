@@ -163,7 +163,7 @@ public actor SpotifyWebSession {
             ], refreshToken: credentials.refreshToken)
             try Task.checkCancellation()
             guard authorizationID == self.authorizationID else { throw CancellationError() }
-            // Keep the rotated secret if Keychain is temporarily unavailable. The next caller
+            // Keep the rotated secret if protected storage is temporarily unavailable. The next caller
             // retries the save instead of exchanging the previous refresh token again.
             self.credentials = updated
             needsCredentialSave = true

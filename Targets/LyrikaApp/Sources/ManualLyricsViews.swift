@@ -7,7 +7,7 @@ enum LyricsPlaybackPreferences {
     private static let delayKey = "lyrika.v1.full.globalDelayMS"
 
     private static var defaults: UserDefaults {
-        AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        LyrikaSettingsStore.current.defaults
     }
 
     static var fuzzyMatch: Bool { defaults.object(forKey: matchKey) as? Bool ?? true }
@@ -124,8 +124,7 @@ struct ManualLyricsSearchView: View {
             .fileImporter(isPresented: $importsLyrics, allowedContentTypes: LocalLyricsFile.contentTypes) { result in
                 Task {
                     do {
-                        let file = try await LocalLyricsFile.read(result.get())
-                        try await file.bind(to: context.round, in: state.coordinator)
+                        try await state.importLyricsFile(result.get(), for: context.round)
                         problem = .localLyricsApplied
                     } catch {
                         problem = LyricsActionProblem("无法导入歌词", error)
@@ -366,8 +365,7 @@ struct ManualLyricsTrackMenu: View {
 
     private func importLyrics(_ result: Result<URL, Error>) {
         perform {
-            let file = try await LocalLyricsFile.read(result.get())
-            try await file.bind(to: round, in: state.coordinator)
+            try await state.importLyricsFile(result.get(), for: round)
             problem = .localLyricsApplied
         }
     }

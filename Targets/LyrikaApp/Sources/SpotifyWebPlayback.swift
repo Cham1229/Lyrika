@@ -1,5 +1,6 @@
 import Foundation
 import LyricsEngineKit
+import LyrikaPlatformKit
 import LyrikaSpotifyWeb
 import Observation
 
@@ -11,6 +12,7 @@ final class SpotifyWebPlayback {
     private let session: SpotifyWebSession
     private let api: SpotifyWebAPI
     private let poller: SpotifyWebPoller
+    private let phoneCall: PhoneCallState
     private let authentication = SpotifyWebAuthentication()
     private var observationID: UUID?
     private var isForeground = false
@@ -38,9 +40,18 @@ final class SpotifyWebPlayback {
         let http = URLSessionHTTPClient(session: URLSession(
             configuration: configuration, delegate: SpotifyWebRedirectPolicy(), delegateQueue: nil
         ))
-        session = SpotifyWebSession(http: http, store: SpotifyWebKeychain())
-        api = SpotifyWebAPI(http: http, session: session)
+        let store = SpotifyWebCredentialFileStore(
+            appGroupDirectory: AppGroupResolver.current.sharedDirectory, legacyKeychain: SpotifyWebKeychain()
+        )
+        session = SpotifyWebSession(http: http, store: store)
+        let phoneCall = PhoneCallState()
+        self.phoneCall = phoneCall
+        api = SpotifyWebAPI(http: http, session: session, isPhoneCallActive: { await phoneCall.isActive })
         poller = SpotifyWebPoller(api: api)
+    }
+
+    func setPhoneCallActive(_ active: Bool) {
+        phoneCall.isActive = active
     }
 
     func setSceneActive(_ active: Bool) {
@@ -223,6 +234,11 @@ final class SpotifyWebPlayback {
         guard observationID == id else { return }
         retryAfterUptime = max(retryAfterUptime, ProcessInfo.processInfo.systemUptime + delay)
     }
+}
+
+@MainActor
+private final class PhoneCallState {
+    var isActive = false
 }
 
 private final class SpotifyWebRedirectPolicy: NSObject, URLSessionTaskDelegate {

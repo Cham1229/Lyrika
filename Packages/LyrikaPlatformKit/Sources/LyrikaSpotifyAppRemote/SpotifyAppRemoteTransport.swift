@@ -36,6 +36,7 @@ public protocol SpotifyAppRemoteTransporting: AnyObject {
     func connect(_ receive: @escaping @MainActor (SpotifyAppRemoteEvent) -> Void)
     func disconnect()
     func playback() async throws -> PlaybackObservation
+    func artworkJPEG(for track: MusicTrack) async throws -> Data?
     func control(_ command: SpotifyAppRemoteControl) async throws
 }
 

@@ -55,7 +55,7 @@ struct PlaybackControls: View {
         if let sample = playback.playback, let round = playback.round, state.displayedTrack != nil {
             switch state.selectedSource {
             case .appleMusic:
-                let player = state.appleMusic
+                let player = state.appleMusicStatus
                 PlaybackTransportButtons(
                     isPlaying: sample.isPlaying,
                     canToggle: sample.status == .playing || sample.status == .paused,
@@ -64,7 +64,7 @@ struct PlaybackControls: View {
                     Task { await state.runMusicAction(command.buttonAction, for: round) }
                 }
             case .spotifyWeb:
-                let player = state.spotifyWeb
+                let player = state.spotifyWebStatus
                 PlaybackTransportButtons(
                     isPlaying: sample.isPlaying,
                     isBusy: player.isSendingControl || player.requiresPremium, prominent: prominent

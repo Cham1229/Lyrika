@@ -31,6 +31,9 @@ final class PlaybackSurfaces {
                     source: state?.selectedSource, projection: state?.playback
                 )
             },
+            onPhoneCallChanged: { [weak state] active in
+                state?.setPhoneCallActive(active)
+            },
             onRouteChanged: { [weak state] isCarPlay in
                 state?.acceptanceLogger.record(
                     "audio_route_changed", source: state?.selectedSource, projection: state?.playback,
@@ -77,8 +80,7 @@ final class PlaybackSurfaces {
     }
 
     func receive(_ projection: PlaybackProjection) {
-        let artwork = projection.track.flatMap { state?.appleMusic.localArtwork(for: $0) }
-        floatingLyrics.updatePlayback(projection, localArtwork: artwork)
+        floatingLyrics.updatePlayback(projection, cover: state?.artwork(for: projection))
     }
 
     func requestResample(reason: String) {
