@@ -57,8 +57,14 @@ struct PlaybackSettingsView: View {
             } header: {
                 Text("连接音乐")
             }
-            Section("实时活动") {
-                LiveActivityPermissionRow(enabled: state.appleMusic.activitiesEnabled)
+            Section("歌词载体") {
+                LiveActivityPermissionRow(enabled: state.surfaces.liveActivity.systemAllowsActivities)
+                NavigationLink("实时活动与灵动岛") {
+                    LyricsLiveActivitySettingsView(service: state.surfaces.liveActivity)
+                }
+                NavigationLink("悬浮歌词") {
+                    FloatingLyricsPiPSettingsView(manager: state.surfaces.floatingLyrics)
+                }
             }
             Section("歌词来源") {
                 NavigationLink("自定义 HTTPS 歌词源") {

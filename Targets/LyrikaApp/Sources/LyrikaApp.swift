@@ -2,6 +2,7 @@ import SwiftUI
 import LyricsEngineKit
 import LyrikaPlatformKit
 import OSLog
+import UIKit
 
 private let playbackLogger = Logger(subsystem: "com.lyrika.app", category: "playback")
 private let configLogger = Logger(subsystem: "com.lyrika.app", category: "remote-config")
@@ -28,8 +29,16 @@ struct LyrikaApp: App {
 
     private var playbackHome: some View {
         PlaybackHomeView(state: runtime.state)
+            .background(alignment: .topLeading) {
+                FloatingLyricsPiPHost(manager: runtime.state.surfaces.floatingLyrics)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+            }
             .task { await runtime.state.observePlayback() }
             .task { await runtime.state.startPlayback() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                runtime.state.surfaces.requestResample(reason: "protected_data_available")
+            }
             .task(id: scenePhase) {
                 if scenePhase == .active { await runtime.refreshLyricsPolicy() }
             }
@@ -84,6 +93,7 @@ final class LyrikaRuntime {
             }
         )
         state = AppState(coordinator: coordinator, acceptanceLogger: acceptanceLogger)
+        _ = state.surfaces
     }
 
     func refreshLyricsPolicy() async {

@@ -23,6 +23,7 @@ final class AppState {
     private(set) var isBindingOpenedLyricsFile = false
     private let actions = AppActionQueue()
     private var lyricsFileOpenID: UUID?
+    @ObservationIgnored lazy var surfaces = PlaybackSurfaces(state: self)
     @ObservationIgnored private var appleObservation: Task<Void, Never>?
     @ObservationIgnored private var startup: Task<Void, Never>?
     @ObservationIgnored private var refreshLiveActivity: (@MainActor (Bool?, Bool?) async throws -> Void)?
@@ -77,9 +78,13 @@ final class AppState {
     }
 
     func setSceneActive(_ active: Bool) {
+        surfaces.liveActivity.setSceneActive(active)
         spotifyQuick.setSceneActive(active)
         spotifyWeb.setSceneActive(active)
-        if active { appleMusic.refreshPermissions() }
+        if active {
+            appleMusic.refreshPermissions()
+            surfaces.requestResample(reason: "foreground")
+        }
     }
 
     private func activate(_ source: PlaybackSource) async {
@@ -93,6 +98,7 @@ final class AppState {
         spotifyQuick.stop()
         spotifyWeb.stop()
         playback = PlaybackProjection()
+        surfaces.receive(playback)
         selectedSource = source
         UserDefaults.standard.set(source.rawValue, forKey: Self.sourcePreference)
 
@@ -122,6 +128,7 @@ final class AppState {
         for await projection in await coordinator.projections() {
             guard !Task.isCancelled else { return }
             playback = projection
+            surfaces.receive(projection)
         }
     }
 

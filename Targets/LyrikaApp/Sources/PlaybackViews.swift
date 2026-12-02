@@ -45,6 +45,9 @@ struct PlaybackHomeView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             state.setSceneActive(phase == .active)
         }
+        .onChange(of: showsFullscreen) { _, visible in
+            state.surfaces.liveActivity.setFullscreenVisible(visible)
+        }
         .onChange(of: state.appleMusic.isAuthorized) { _, _ in
             state.refreshAppleMusicObservation()
         }
@@ -265,7 +268,9 @@ struct PlaybackHomeView: View {
                     title: track.title,
                     line: liveLine?.text ?? surfaceStatus(projection),
                     detail: liveLine?.translations.sorted(by: { $0.key < $1.key }).first?.value,
-                    image: image, isOffline: false, activitiesEnabled: state.appleMusic.activitiesEnabled
+                    image: image, isOffline: false,
+                    activitiesEnabled: state.surfaces.liveActivity.systemAllowsActivities,
+                    floatingLyrics: state.surfaces.floatingLyrics
                 )
             }
         } else {
@@ -273,7 +278,9 @@ struct PlaybackHomeView: View {
                 title: offlineTrack?.title ?? "Lyrika",
                 line: offlineTrack?.lyrics.currentLine(at: 0)?.text ?? "离线歌词不可用",
                 detail: offlineTrack?.lyrics.currentLine(at: 4.25)?.text,
-                image: nil, isOffline: true, activitiesEnabled: state.appleMusic.activitiesEnabled
+                image: nil, isOffline: true,
+                activitiesEnabled: state.surfaces.liveActivity.systemAllowsActivities,
+                floatingLyrics: state.surfaces.floatingLyrics
             )
         }
     }

@@ -49,6 +49,7 @@ struct HomeSurfacePreviews: View {
     let image: UIImage?
     let isOffline: Bool
     let activitiesEnabled: Bool
+    var floatingLyrics: FloatingLyricsPiPManager? = nil
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -75,6 +76,14 @@ struct HomeSurfacePreviews: View {
             }
             surface("悬浮歌词窗", icon: "pip") {
                 floatingWindow
+                if let floatingLyrics {
+                    FloatingLyricsPiPToggle(manager: floatingLyrics)
+                    if let message = floatingLyrics.statusMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }
