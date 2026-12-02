@@ -74,6 +74,8 @@ public struct PlaybackProjection: Equatable, Sendable {
     public fileprivate(set) var isMarkedInstrumental = false
     public fileprivate(set) var fuzzyMatch = false
     public fileprivate(set) var isReconnecting = false
+    public fileprivate(set) var isPendingSync = false
+    public fileprivate(set) var lastConfirmedAt: Date?
     public fileprivate(set) var generation: UInt64 = 0
     public fileprivate(set) var revision: UInt64 = 0
 
@@ -212,18 +214,15 @@ public actor PlaybackCoordinator {
 
         switch observation {
         case .unavailable:
-            return
+            guard connection.source == .appleMusic, projection.track != nil,
+                  !projection.isPendingSync else { return }
+            freezePlayback(at: observedAt)
+            projection.isPendingSync = true
         case .idle:
             setIdle()
         case .reconnecting:
             guard !projection.isReconnecting else { return }
-            if let playback = projection.playback, playback.isPlaying {
-                projection.playback = PlaybackState(
-                    status: .interrupted, rawPosition: playback.extrapolatedPosition(at: observedAt),
-                    duration: projection.track?.duration, playbackRate: playback.playbackRate,
-                    observedAt: observedAt, source: playback.source
-                )
-            }
+            freezePlayback(at: observedAt)
             projection.isReconnecting = true
         case let .track(track, playback):
             if playback.status == .idle || playback.status == .stopped {
@@ -231,6 +230,7 @@ public actor PlaybackCoordinator {
                 break
             }
             let sample = playback.constrained(to: track.duration)
+            projection.lastConfirmedAt = observedAt
             projection.phase = .active
             let changedTrack = projection.track != track
             projection.track = track
@@ -246,13 +246,23 @@ public actor PlaybackCoordinator {
                 trackOverride = (try? track.stableKey.flatMap { try storage?.trackOverride(for: $0) })
                     ?? UserTrackOverride(trackKey: track.stableKey)
                 reloadLyrics(for: track, round: round)
-            } else if projection.isReconnecting
+            } else if projection.isReconnecting || projection.isPendingSync
                 || projection.playback?.approximateEqual(to: sample) != true || changedTrack {
                 projection.playback = sample
             }
             projection.isReconnecting = false
+            projection.isPendingSync = false
         }
         publish()
+    }
+
+    private func freezePlayback(at date: Date) {
+        guard let playback = projection.playback, playback.isPlaying else { return }
+        projection.playback = PlaybackState(
+            status: .interrupted, rawPosition: playback.extrapolatedPosition(at: date),
+            duration: projection.track?.duration, playbackRate: playback.playbackRate,
+            observedAt: date, source: playback.source
+        )
     }
 
     public func applyLyrics(_ result: LyricPresentation, for round: PlaybackRound) {

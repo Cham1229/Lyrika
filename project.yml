@@ -70,6 +70,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppleMusicUsageDescription: "Lyrika 读取当前播放的歌曲和媒体库封面，以同步歌词并提供播放控制。"
         NSSupportsLiveActivities: true
+        UIAppFonts: [Custom-Regular.otf]
         UILaunchScreen: {}
     entitlements:
       path: Targets/LyrikaApp/Lyrika.entitlements
@@ -103,6 +104,7 @@ targets:
       properties:
         CFBundleDisplayName: Lyrika Widget
         LYRIKA_APP_GROUP_ID: $(LYRIKA_APP_GROUP_ID)
+        UIAppFonts: [Custom-Regular.otf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
