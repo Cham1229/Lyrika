@@ -15,7 +15,7 @@ final class PlaybackStateTests: XCTestCase {
         app.buttons["open-fullscreen-lyrics"].tap()
         let close = app.buttons["关闭全屏歌词"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        let fullscreenStatus = app.descendants(matching: .any)["fullscreen-playback-status"]
+        let fullscreenStatus = app.staticTexts["fullscreen-playback-status"]
         XCTAssertTrue(fullscreenStatus.waitForExistence(timeout: 5))
         XCTAssertTrue(fullscreenStatus.label.contains("正在同步播放状态"))
         close.tap()
