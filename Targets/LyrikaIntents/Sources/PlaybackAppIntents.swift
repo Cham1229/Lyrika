@@ -121,8 +121,7 @@ struct ShowFloatingLyricsIntent: AppIntent {
     }
 }
 
-// Keep this state query in the app process while Shortcuts stays onscreen.
-struct HadShowFloatingLyricsIntent: ForegroundContinuableIntent {
+struct HadShowFloatingLyricsIntent: AppIntent {
     static let title: LocalizedStringResource = "检查悬浮歌词是否开启"
     static let openAppWhenRun = false
 
@@ -136,6 +135,11 @@ struct HadShowFloatingLyricsIntent: ForegroundContinuableIntent {
         return .result(value: isActive)
     }
 }
+
+#if !LYRIKA_WIDGET_EXTENSION
+// Keep this state query in the app process while Shortcuts stays onscreen.
+extension HadShowFloatingLyricsIntent: ForegroundContinuableIntent {}
+#endif
 
 struct JustOpenAppIntent: AppIntent {
     static let title: LocalizedStringResource = "打开 Lyrika"
