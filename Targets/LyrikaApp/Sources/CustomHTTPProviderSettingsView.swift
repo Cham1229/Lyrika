@@ -20,7 +20,7 @@ struct CustomHTTPProviderSettingsView: View {
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField(hasBearerToken ? "替換已儲存的 Bearer 令牌" : "Bearer 令牌（選填）", text: $bearerToken)
+                SecureField(hasBearerToken ? String(localized: "替換已儲存的 Bearer 令牌") : String(localized: "Bearer 令牌（選填）"), text: $bearerToken)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if hasBearerToken, bearerToken.isEmpty {
@@ -44,7 +44,7 @@ struct CustomHTTPProviderSettingsView: View {
                 apply(try CustomHTTPSettingsStore.load())
                 loaded = true
             } catch {
-                message = "無法讀取自訂歌詞來源設定。"
+                message = String(localized: "無法讀取自訂歌詞來源設定。")
             }
         }
     }
@@ -54,13 +54,13 @@ struct CustomHTTPProviderSettingsView: View {
             apply(try CustomHTTPSettingsStore.save(
                 enabled: enabled, endpoint: endpoint, bearerToken: bearerToken, removeToken: removeToken
             ))
-            message = "設定已儲存。"
+            message = String(localized: "設定已儲存。")
         } catch CustomHTTPProvider.ConfigurationError.invalidEndpoint {
-            message = "請輸入有效的 HTTPS 端點，不含帳密、查詢參數或片段。"
+            message = String(localized: "請輸入有效的 HTTPS 端點，不含帳密、查詢參數或片段。")
         } catch CustomHTTPProvider.ConfigurationError.invalidBearerToken {
-            message = "Bearer 令牌格式無效。"
+            message = String(localized: "Bearer 令牌格式無效。")
         } catch {
-            message = "無法儲存自訂歌詞來源設定。"
+            message = String(localized: "無法儲存自訂歌詞來源設定。")
         }
     }
 

@@ -22,7 +22,7 @@ struct OfflineLyricsView: View {
                 }
 
                 Section("当前歌词") {
-                    Text(track.lyrics.currentLine(at: position)?.text ?? "等待歌词开始")
+                    Text(track.lyrics.currentLine(at: position)?.text ?? String(localized: "等待歌词开始"))
                         .font(.title2.bold())
                 }
 

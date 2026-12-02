@@ -85,14 +85,14 @@ struct FullscreenPlaybackView: View {
     }
 
     private var playbackNotice: String? {
-        if state.playback.isReconnecting { return "Spotify 重连中" }
+        if state.playback.isReconnecting { return String(localized: "Spotify 重连中") }
         switch state.selectedSource {
         case .appleMusic:
-            return state.appleMusicStatus.commandFailed ? "Apple Music 未能完成播放操作。" : nil
+            return state.appleMusicStatus.commandFailed ? String(localized: "Apple Music 未能完成播放操作。") : nil
         case .spotifyWeb:
             return state.spotifyWebStatus.statusMessage
         case .spotifyAppRemote:
-            return "请在 Spotify 中控制播放"
+            return String(localized: "请在 Spotify 中控制播放")
         }
     }
 

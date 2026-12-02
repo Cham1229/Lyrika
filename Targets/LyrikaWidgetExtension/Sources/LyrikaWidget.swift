@@ -7,6 +7,12 @@ struct LyrikaWidget: WidgetBundle {
         LyricsWidget()
         CoverControlWidget()
         LyricsLiveActivity()
+        if #available(iOSApplicationExtension 18.0, *) {
+            LiveLyricsControl()
+        }
+        if #available(iOSApplicationExtension 18.0, *) {
+            FloatingLyricsControl()
+        }
     }
 }
 

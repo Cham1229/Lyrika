@@ -30,6 +30,10 @@ public struct LyricsActivityAppearance: Codable, Hashable, Sendable {
     public var islandHideOnPause = false
     public var islandHidden = false
     public var usesTimerMasks = true
+    public var showsSupplementalArtwork: Bool?
+    public var carPlayCompatibility: Bool?
+    public var carPlayAvoidOverlap: Bool?
+    public var singleLineOnLockScreen: Bool?
 
     public init() {}
 }

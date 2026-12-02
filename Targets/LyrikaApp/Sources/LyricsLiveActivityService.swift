@@ -4,6 +4,7 @@ import LyricsEngineKit
 import LyrikaPlatformKit
 import Observation
 import OSLog
+import WidgetKit
 
 @MainActor
 @Observable
@@ -24,6 +25,7 @@ final class LyricsLiveActivityService {
     private let clock = ContinuousClock()
     private var sceneActive = false
     private var fullscreenVisible = false
+    private var carPlayConnected = false
     private var interruptedAt: Date?
     private var interruptedKeepAliveRound: PlaybackRound?
     private var recoverySampleAfter: Date?
@@ -82,7 +84,7 @@ final class LyricsLiveActivityService {
         self.recordEvent = recordEvent
         let defaults = LyrikaSettingsStore.current.defaults
         self.defaults = defaults
-        isEnabled = defaults.object(forKey: "lyrika.v1.la.enabled") as? Bool ?? true
+        isEnabled = LyrikaSettingsStore(defaults: defaults).liveLyricsEnabled
         autoKeepAlive = defaults.object(forKey: "lyrika.v1.la.autoKeepAlive") as? Bool ?? true
         hideInFullscreen = defaults.object(forKey: "lyrika.v1.di.hideInFullScreen") as? Bool ?? true
         autoClose = (defaults.object(forKey: "lyrika.v1.la.autoHideSeconds") as? Int)
@@ -116,7 +118,10 @@ final class LyricsLiveActivityService {
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         if !enabled { interruptedKeepAliveRound = nil }
-        defaults.set(enabled, forKey: "lyrika.v1.la.enabled")
+        LyrikaSettingsStore(defaults: defaults).liveLyricsEnabled = enabled
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadControls(ofKind: PlaybackControlKind.live)
+        }
         if enabled { dismissedRound = nil }
         enqueue(forced: true)
     }
@@ -133,6 +138,12 @@ final class LyricsLiveActivityService {
     func setFullscreenVisible(_ visible: Bool) {
         guard fullscreenVisible != visible else { return }
         fullscreenVisible = visible
+        enqueue(forced: true)
+    }
+
+    func setCarPlayConnected(_ connected: Bool) {
+        guard connected != carPlayConnected else { return }
+        carPlayConnected = connected
         enqueue(forced: true)
     }
 
@@ -219,6 +230,10 @@ final class LyricsLiveActivityService {
 
         var appearance = self.appearance
         appearance.islandHidden = fullscreenVisible && hideInFullscreen
+        if carPlayConnected {
+            if appearance.carPlayCompatibility == true { appearance.usesTimerMasks = false }
+            appearance.singleLineOnLockScreen = appearance.carPlayAvoidOverlap
+        }
         let awaitingRecovery = recoverySampleAfter.map { (projection.lastConfirmedAt ?? .distantPast) <= $0 } ?? false
         guard let state = planner.plan(
             projection, at: now, appearance: appearance,

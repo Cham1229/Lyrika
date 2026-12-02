@@ -8,9 +8,9 @@ enum FloatingLyricsStyle: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .strip1: "长条形 1"
-        case .strip2: "长条形 2"
-        case .wide2: "宽双行条"
+        case .strip1: String(localized: "长条形 1")
+        case .strip2: String(localized: "长条形 2")
+        case .wide2: String(localized: "宽双行条")
         }
     }
 
@@ -38,9 +38,9 @@ enum FloatingLyricsFontSize: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .small: "小"
-        case .standard: "标准"
-        case .large: "大"
+        case .small: String(localized: "小")
+        case .standard: String(localized: "标准")
+        case .large: String(localized: "大")
         }
     }
 

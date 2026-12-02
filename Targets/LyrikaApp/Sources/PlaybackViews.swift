@@ -203,27 +203,27 @@ struct PlaybackHomeView: View {
             let status = state.appleMusicStatus
             switch status.authorization {
             case .notDetermined where !status.requestingAuthorization:
-                return ("连接 Apple Music", { Task { await state.requestAppleMusicAuthorization() } })
+                return (String(localized: "连接 Apple Music"), { Task { await state.requestAppleMusicAuthorization() } })
             case .denied:
-                return ("打开系统设置", {
+                return (String(localized: "打开系统设置"), {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 })
             default:
-                return status.isAuthorized ? nil : ("连接设置", { navigation.append(.appleMusic) })
+                return status.isAuthorized ? nil : (String(localized: "连接设置"), { navigation.append(.appleMusic) })
             }
         case .spotifyAppRemote:
             let connection = state.spotifyQuickStatus
             if connection.availability == .available {
                 switch connection.status {
-                case .reconnecting: return ("重连 Spotify", state.retrySpotifyQuickMode)
-                case .needsAuthorization: return ("重新授权", state.retrySpotifyQuickMode)
+                case .reconnecting: return (String(localized: "重连 Spotify"), state.retrySpotifyQuickMode)
+                case .needsAuthorization: return (String(localized: "重新授权"), state.retrySpotifyQuickMode)
                 default: break
                 }
             }
-            return state.displayedTrack == nil ? ("连接设置", { navigation.append(.spotify) }) : nil
+            return state.displayedTrack == nil ? (String(localized: "连接设置"), { navigation.append(.spotify) }) : nil
         case .spotifyWeb:
             if state.spotifyWebStatus.statusMessage != nil {
-                return ("连接设置", { navigation.append(.spotify) })
+                return (String(localized: "连接设置"), { navigation.append(.spotify) })
             }
             return nil
         }
@@ -270,7 +270,7 @@ struct PlaybackHomeView: View {
         } else {
             HomeSurfacePreviews(
                 title: offlineTrack?.title ?? "Lyrika",
-                line: offlineTrack?.lyrics.currentLine(at: 0)?.text ?? "离线歌词不可用",
+                line: offlineTrack?.lyrics.currentLine(at: 0)?.text ?? String(localized: "离线歌词不可用"),
                 detail: offlineTrack?.lyrics.currentLine(at: 4.25)?.text,
                 image: nil, isOffline: true,
                 activitiesEnabled: state.surfaces.liveActivity.systemAllowsActivities,
@@ -281,12 +281,12 @@ struct PlaybackHomeView: View {
 
     private func surfaceStatus(_ projection: PlaybackProjection) -> String {
         switch projection.lyrics {
-        case .loading: "正在匹配歌词"
-        case .timeline: projection.playback?.position == nil ? "等待播放进度" : "等待歌词开始"
-        case .plain: "全屏可查看纯文本歌词"
-        case .noMatch: "未找到歌词"
-        case .instrumental: "纯音乐，请欣赏"
-        case .failed: "歌词加载失败"
+        case .loading: String(localized: "正在匹配歌词")
+        case .timeline: projection.playback?.position == nil ? String(localized: "等待播放进度") : String(localized: "等待歌词开始")
+        case .plain: String(localized: "全屏可查看纯文本歌词")
+        case .noMatch: String(localized: "未找到歌词")
+        case .instrumental: String(localized: "纯音乐，请欣赏")
+        case .failed: String(localized: "歌词加载失败")
         }
     }
 }
@@ -295,8 +295,8 @@ extension PlaybackSource {
     var title: String {
         switch self {
         case .appleMusic: "Apple Music"
-        case .spotifyAppRemote: "Spotify 快捷模式"
-        case .spotifyWeb: "Spotify 完整模式"
+        case .spotifyAppRemote: String(localized: "Spotify 快捷模式")
+        case .spotifyWeb: String(localized: "Spotify 完整模式")
         }
     }
 }
@@ -304,7 +304,7 @@ extension PlaybackSource {
 @MainActor
 extension AppState {
     var sourceStatus: (message: String, symbol: String) {
-        if isSwitchingSource { return ("正在切换音乐源", "arrow.left.arrow.right") }
+        if isSwitchingSource { return (String(localized: "正在切换音乐源"), "arrow.left.arrow.right") }
         switch selectedSource {
         case .appleMusic:
             let status = appleMusicStatus
@@ -314,25 +314,25 @@ extension AppState {
                 return status.requestingAuthorization
                     ? ("正在等待授权", "hourglass")
                     : ("连接后即可同步当前曲目", "link.badge.plus")
-            case .denied: return ("Apple Music 访问权限已关闭", "exclamationmark.circle")
-            case .restricted: return ("此设备限制了 Apple Music 访问", "exclamationmark.circle")
-            @unknown default: return ("Apple Music 权限不可用", "exclamationmark.circle")
+            case .denied: return (String(localized: "Apple Music 访问权限已关闭"), "exclamationmark.circle")
+            case .restricted: return (String(localized: "此设备限制了 Apple Music 访问"), "exclamationmark.circle")
+            @unknown default: return (String(localized: "Apple Music 权限不可用"), "exclamationmark.circle")
             }
-            if status.waitingForEntry { return ("等待 Apple Music 同步", "arrow.clockwise") }
-            if status.commandFailed { return ("Apple Music 未能完成播放操作", "exclamationmark.circle") }
+            if status.waitingForEntry { return (String(localized: "等待 Apple Music 同步"), "arrow.clockwise") }
+            if status.commandFailed { return (String(localized: "Apple Music 未能完成播放操作"), "exclamationmark.circle") }
         case .spotifyAppRemote:
             let connection = spotifyQuickStatus
             switch connection.availability {
-            case .missingClientID: return ("此版本未配置快捷模式，请使用完整模式", "exclamationmark.circle")
-            case .spotifyNotInstalled: return ("未安装 Spotify，可使用完整模式", "exclamationmark.circle")
+            case .missingClientID: return (String(localized: "此版本未配置快捷模式，请使用完整模式"), "exclamationmark.circle")
+            case .spotifyNotInstalled: return (String(localized: "未安装 Spotify，可使用完整模式"), "exclamationmark.circle")
             case .available: break
             }
             switch connection.status {
-            case .idle: return ("Spotify 未连接", "link.badge.plus")
-            case .authorizing: return ("正在授权 Spotify", "hourglass")
-            case .connecting: return ("正在连接 Spotify", "arrow.clockwise")
-            case .reconnecting: return ("Spotify 重连中", "arrow.clockwise")
-            case .needsAuthorization: return ("需要重新授权 Spotify", "person.crop.circle.badge.exclamationmark")
+            case .idle: return (String(localized: "Spotify 未连接"), "link.badge.plus")
+            case .authorizing: return (String(localized: "正在授权 Spotify"), "hourglass")
+            case .connecting: return (String(localized: "正在连接 Spotify"), "arrow.clockwise")
+            case .reconnecting: return (String(localized: "Spotify 重连中"), "arrow.clockwise")
+            case .needsAuthorization: return (String(localized: "需要重新授权 Spotify"), "person.crop.circle.badge.exclamationmark")
             case .connected: break
             }
         case .spotifyWeb:
@@ -340,13 +340,13 @@ extension AppState {
         }
 
         switch playback.phase {
-        case .coldSyncing: return ("正在同步播放状态", "arrow.clockwise")
-        case .idle: return ("未在播放", "pause.circle")
+        case .coldSyncing: return (String(localized: "正在同步播放状态"), "arrow.clockwise")
+        case .idle: return (String(localized: "未在播放"), "pause.circle")
         case .active:
             switch playback.playback?.status {
-            case .playing: return ("正在播放", "waveform")
-            case .paused: return ("播放已暂停", "pause.circle")
-            default: return ("等待播放状态更新", "arrow.clockwise")
+            case .playing: return (String(localized: "正在播放"), "waveform")
+            case .paused: return (String(localized: "播放已暂停"), "pause.circle")
+            default: return (String(localized: "等待播放状态更新"), "arrow.clockwise")
             }
         }
     }

@@ -10,7 +10,7 @@ struct AppleMusicAccessRow: View {
     var body: some View {
         switch state.appleMusicStatus.authorization {
         case .authorized:
-            LabeledContent("Apple Music", value: "已授权")
+            LabeledContent("Apple Music", value: String(localized: "已授权"))
         case .notDetermined:
             Button("连接 Apple Music") {
                 Task { await state.requestAppleMusicAuthorization() }
@@ -39,19 +39,20 @@ struct PlaybackSettingsView: View {
     var body: some View {
         Form {
             FullscreenLyricsSettingsSection()
+            LyricsLanguageSettingsSection()
             Section {
                 NavigationLink {
                     AppleMusicConnectionSettingsView(state: state)
                 } label: {
                     sourceRow("Apple Music", icon: "music.note", selected: state.selectedSource == .appleMusic,
-                              detail: state.appleMusicStatus.isAuthorized ? "已授权" : "待连接")
+                              detail: state.appleMusicStatus.isAuthorized ? String(localized: "已授权") : String(localized: "待连接"))
                 }
                 NavigationLink {
                     SpotifyConnectionSettingsView(state: state)
                 } label: {
                     let selected = state.selectedSource != .appleMusic
                     sourceRow("Spotify", icon: "speaker.wave.2", selected: selected,
-                              detail: selected ? state.selectedSource.title : "选择连接方式")
+                              detail: selected ? state.selectedSource.title : String(localized: "选择连接方式"))
                 }
             } header: {
                 Text("连接音乐")
@@ -72,6 +73,7 @@ struct PlaybackSettingsView: View {
             }
             GlobalLyricsDelaySettingsSection(state: state)
             LyricsSearchSettingsSection(state: state)
+            LyricsReportSettingsSection(featureEnabled: state.lyricsReportingEnabled)
             AcceptanceDiagnosticsSection(state: state)
             Section("帮助与关于") {
                 NavigationLink("使用帮助") { PlaybackHelpView() }
@@ -169,7 +171,7 @@ struct LiveActivityPermissionRow: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        LabeledContent("实时活动权限", value: enabled ? "已开启" : "未开启")
+        LabeledContent(String(localized: "实时活动权限"), value: enabled ? String(localized: "已开启") : String(localized: "未开启"))
         if !enabled {
             Button("打开系统设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

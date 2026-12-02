@@ -85,17 +85,17 @@ struct FloatingLyricsView: View {
     }
 
     private func status(for projection: PlaybackProjection) -> String {
-        if projection.isReconnecting { return "重连中" }
+        if projection.isReconnecting { return String(localized: "重连中") }
         switch projection.phase {
-        case .idle: return "暂无播放"
-        case .coldSyncing: return "正在同步"
+        case .idle: return String(localized: "暂无播放")
+        case .coldSyncing: return String(localized: "正在同步")
         case .active:
             switch projection.lyrics {
-            case .loading: return "查找歌词中"
-            case .timeline: return projection.playback?.position == nil ? "等待播放进度" : "等待歌词开始"
-            case .instrumental: return "纯音乐，请欣赏"
-            case .noMatch, .plain: return "暂无同步歌词"
-            case .failed: return "歌词查找失败"
+            case .loading: return String(localized: "查找歌词中")
+            case .timeline: return projection.playback?.position == nil ? String(localized: "等待播放进度") : String(localized: "等待歌词开始")
+            case .instrumental: return String(localized: "纯音乐，请欣赏")
+            case .noMatch, .plain: return String(localized: "暂无同步歌词")
+            case .failed: return String(localized: "歌词查找失败")
             }
         }
     }

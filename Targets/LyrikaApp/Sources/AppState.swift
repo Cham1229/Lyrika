@@ -28,9 +28,10 @@ final class AppState {
     @ObservationIgnored lazy var surfaces = PlaybackSurfaces(state: self)
     @ObservationIgnored private var appleObservation: Task<Void, Never>?
     @ObservationIgnored private var startup: Task<Void, Never>?
+    var lyricsReportingEnabled = false
     @ObservationIgnored private var refreshLiveActivity: (@MainActor (Bool?, Bool?) async throws -> Void)?
     @ObservationIgnored private var toggleLiveActivity: (@MainActor (ActionType) async throws -> Void)?
-    @ObservationIgnored private var showFloatingLyrics: (@MainActor (ActionType, OpenPlayerType) async throws -> Void)?
+    @ObservationIgnored private var showFloatingLyrics: (@MainActor (ActionType, OpenPlayerType?) async throws -> Void)?
     @ObservationIgnored private var queryFloatingLyrics: (@MainActor () -> Bool)?
 
     init(coordinator: PlaybackCoordinator, acceptanceLogger: AcceptanceLogger, initialSource: PlaybackSource? = nil) {
@@ -231,7 +232,7 @@ final class AppState {
             openedLyricsFile = file
         } catch {
             guard lyricsFileOpenID == id else { return }
-            lyricsFileOpenProblem = LyricsActionProblem("无法打开歌词文件", error)
+            lyricsFileOpenProblem = LyricsActionProblem(String(localized: "无法打开歌词文件"), error)
         }
     }
 
@@ -255,7 +256,7 @@ final class AppState {
             lyricsFileOpenProblem = .localLyricsApplied
         } catch {
             guard openedLyricsFile?.id == file.id else { return }
-            lyricsFileOpenProblem = LyricsActionProblem("无法导入歌词", error)
+            lyricsFileOpenProblem = LyricsActionProblem(String(localized: "无法导入歌词"), error)
         }
     }
 
@@ -281,7 +282,7 @@ extension AppState {
     }
 
     func installFloatingLyricsActions(
-        show: @escaping @MainActor (ActionType, OpenPlayerType) async throws -> Void,
+        show: @escaping @MainActor (ActionType, OpenPlayerType?) async throws -> Void,
         isActive: @escaping @MainActor () -> Bool
     ) {
         showFloatingLyrics = show

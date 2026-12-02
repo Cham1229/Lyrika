@@ -1,0 +1,6 @@
+"在${applicationName}开启实时歌词" = "Iniciar letra en directo en ${applicationName}";
+"在${applicationName}关闭实时歌词" = "Detener letra en directo en ${applicationName}";
+"在${applicationName}开启悬浮歌词" = "Iniciar letra flotante en ${applicationName}";
+"在${applicationName}关闭悬浮歌词" = "Detener letra flotante en ${applicationName}";
+"在${applicationName}刷新歌词" = "Actualizar la letra en ${applicationName}";
+"打开${applicationName}" = "Abrir ${applicationName}";

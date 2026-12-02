@@ -59,11 +59,11 @@ final class FloatingLyricsPiPManager {
     var isActive: Bool { session.isActive }
 
     var statusMessage: String? {
-        if !isSupported { return "此设备不支持画中画。" }
-        if session.didFail { return "无法开启悬浮歌词，请重试。" }
-        if isRequested && !isCurrentOrientationAllowed { return "已按屏幕方向设置隐藏。" }
-        if isRequested && isHiddenForPause { return "音乐暂停，悬浮歌词已收起。" }
-        if isRequested && !isActive { return "正在等待画中画…" }
+        if !isSupported { return String(localized: "此设备不支持画中画。") }
+        if session.didFail { return String(localized: "无法开启悬浮歌词，请重试。") }
+        if isRequested && !isCurrentOrientationAllowed { return String(localized: "已按屏幕方向设置隐藏。") }
+        if isRequested && isHiddenForPause { return String(localized: "音乐暂停，悬浮歌词已收起。") }
+        if isRequested && !isActive { return String(localized: "正在等待画中画…") }
         return nil
     }
 

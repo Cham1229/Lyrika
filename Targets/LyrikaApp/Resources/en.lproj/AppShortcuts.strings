@@ -1,0 +1,6 @@
+"在${applicationName}开启实时歌词" = "Start live lyrics in ${applicationName}";
+"在${applicationName}关闭实时歌词" = "Stop live lyrics in ${applicationName}";
+"在${applicationName}开启悬浮歌词" = "Start floating lyrics in ${applicationName}";
+"在${applicationName}关闭悬浮歌词" = "Stop floating lyrics in ${applicationName}";
+"在${applicationName}刷新歌词" = "Refresh lyrics in ${applicationName}";
+"打开${applicationName}" = "Open ${applicationName}";

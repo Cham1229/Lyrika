@@ -100,9 +100,9 @@ struct LyrikaWidgetView: View {
                 }
             }
             if content.isReconnecting {
-                status("重连中 · 点击重新连接")
+                status(String(localized: "重连中 · 点击重新连接"))
             } else if entry.showsPremiumNotice && showsPlaybackControls {
-                status("Spotify 播控需要 Premium")
+                status(String(localized: "Spotify 播控需要 Premium"))
             }
             if options.showsLyrics {
                 lyricDisplay
@@ -126,7 +126,7 @@ struct LyrikaWidgetView: View {
                     .opacity(0.74)
                     .lineLimit(1)
             } else if !options.showsLyrics {
-                status(content.lyrics == .idle ? "未在播放" : "打开 Lyrika 同步")
+                status(content.lyrics == .idle ? String(localized: "未在播放") : String(localized: "打开 Lyrika 同步"))
             }
         }
     }
@@ -148,13 +148,13 @@ struct LyrikaWidgetView: View {
                     }
                 }
             }
-        case .noSnapshot: status("打开 Lyrika 同步歌词")
-        case .idle: status("未在播放")
-        case .loading: status("歌词加载中")
-        case .waitingForLyrics: status("等待歌词开始")
-        case .noSynchronizedLyrics: status("暂无匹配歌词")
-        case .instrumental: status("纯音乐")
-        case .unavailableLyrics: status("歌词加载失败")
+        case .noSnapshot: status(String(localized: "打开 Lyrika 同步歌词"))
+        case .idle: status(String(localized: "未在播放"))
+        case .loading: status(String(localized: "歌词加载中"))
+        case .waitingForLyrics: status(String(localized: "等待歌词开始"))
+        case .noSynchronizedLyrics: status(String(localized: "暂无匹配歌词"))
+        case .instrumental: status(String(localized: "纯音乐"))
+        case .unavailableLyrics: status(String(localized: "歌词加载失败"))
         }
     }
 
@@ -167,10 +167,10 @@ struct LyrikaWidgetView: View {
 
     private var transport: some View {
         HStack(spacing: family == .systemSmall ? 4 : 14) {
-            transportButton(.prev, symbol: "backward.fill", title: "上一曲")
+            transportButton(.prev, symbol: "backward.fill", title: String(localized: "上一曲"))
             transportButton(.playPause, symbol: content.isPlaying ? "pause.fill" : "play.fill",
-                            title: content.isPlaying ? "暂停" : "播放")
-            transportButton(.next, symbol: "forward.fill", title: "下一曲")
+                            title: content.isPlaying ? String(localized: "暂停") : String(localized: "播放"))
+            transportButton(.next, symbol: "forward.fill", title: String(localized: "下一曲"))
         }
         .frame(maxWidth: .infinity)
         .disabled(content.track == nil || content.isReconnecting)

@@ -3,6 +3,19 @@ import XCTest
 import LyrikaPlatformKit
 
 final class LyrikaSettingsStoreTests: XCTestCase {
+    func testControlsReadAppPublishedValuesFromTheSameSuite() throws {
+        let name = "lyrika.control-test.\(UUID())"
+        let app = LyrikaSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        let control = LyrikaSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        defer { app.defaults.removePersistentDomain(forName: name) }
+        XCTAssertTrue(control.liveLyricsEnabled)
+        XCTAssertFalse(control.floatingLyricsActive)
+        app.liveLyricsEnabled = false
+        app.floatingLyricsActive = true
+        XCTAssertFalse(control.liveLyricsEnabled)
+        XCTAssertTrue(control.floatingLyricsActive)
+    }
+
     func testSelectedSourceSurvivesMovingToSharedSettingsAndRestart() throws {
         let sharedName = "lyrika.settings-test.\(UUID())"
         let legacyName = "lyrika.settings-test.\(UUID())"

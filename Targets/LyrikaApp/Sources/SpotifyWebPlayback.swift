@@ -193,19 +193,19 @@ final class SpotifyWebPlayback {
 
     static func message(for error: Error) -> String {
         switch error as? SpotifyWebError {
-        case .missingClientID: return "请输入 Spotify Client ID。"
-        case .authorizationInProgress: return "Spotify 授权正在进行。"
-        case .authorizationUnavailable: return "无法打开 Spotify 授权页面。"
-        case .authorizationDenied: return "Spotify 授权未获批准。"
-        case .invalidCallback: return "Spotify 授权回调校验失败，请重新授权。"
-        case .credentialStorage: return "无法访问 Spotify 凭据，请解锁设备后重试。"
-        case .reauthorizationRequired: return "请在设置中重新授权 Spotify 完整模式。"
-        case .premiumRequired: return "Spotify 播控需要 Premium，仍会同步当前播放。"
-        case .forbidden: return "Spotify 拒绝了请求，请检查应用访问权限。"
-        case .noActiveDevice: return "请先在 Spotify 打开一个播放设备。"
-        case .unsupportedTrack: return "这首曲目无法通过 Spotify 收藏。"
-        case .rateLimited: return "Spotify 请求过多，请稍后重试。"
-        default: return "暂时无法连接 Spotify，请稍后重试。"
+        case .missingClientID: return String(localized: "请输入 Spotify Client ID。")
+        case .authorizationInProgress: return String(localized: "Spotify 授权正在进行。")
+        case .authorizationUnavailable: return String(localized: "无法打开 Spotify 授权页面。")
+        case .authorizationDenied: return String(localized: "Spotify 授权未获批准。")
+        case .invalidCallback: return String(localized: "Spotify 授权回调校验失败，请重新授权。")
+        case .credentialStorage: return String(localized: "无法访问 Spotify 凭据，请解锁设备后重试。")
+        case .reauthorizationRequired: return String(localized: "请在设置中重新授权 Spotify 完整模式。")
+        case .premiumRequired: return String(localized: "Spotify 播控需要 Premium，仍会同步当前播放。")
+        case .forbidden: return String(localized: "Spotify 拒绝了请求，请检查应用访问权限。")
+        case .noActiveDevice: return String(localized: "请先在 Spotify 打开一个播放设备。")
+        case .unsupportedTrack: return String(localized: "这首曲目无法通过 Spotify 收藏。")
+        case .rateLimited: return String(localized: "Spotify 请求过多，请稍后重试。")
+        default: return String(localized: "暂时无法连接 Spotify，请稍后重试。")
         }
     }
 

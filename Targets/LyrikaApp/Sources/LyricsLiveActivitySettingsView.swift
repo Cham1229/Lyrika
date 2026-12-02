@@ -42,7 +42,19 @@ struct LyricsLiveActivitySettingsView: View {
                 Toggle("暂停时隐藏歌词", isOn: $service.appearance.islandHideOnPause)
                 Toggle("全屏歌词时隐藏", isOn: $service.hideInFullscreen)
             }
+            Section("Apple Watch 与 CarPlay") {
+                Toggle("显示封面背景", isOn: optionalFlag(\.showsSupplementalArtwork, default: true))
+                Toggle("锁屏延迟兼容模式", isOn: optionalFlag(\.carPlayCompatibility, default: false))
+                Toggle("锁屏歌词重叠修复", isOn: optionalFlag(\.carPlayAvoidOverlap, default: false))
+            }
         }
         .navigationTitle("实时活动与灵动岛")
+    }
+
+    private func optionalFlag(
+        _ keyPath: WritableKeyPath<LyricsActivityAppearance, Bool?>, default fallback: Bool
+    ) -> Binding<Bool> {
+        Binding(get: { service.appearance[keyPath: keyPath] ?? fallback },
+                set: { service.appearance[keyPath: keyPath] = $0 })
     }
 }

@@ -2,9 +2,20 @@ import XCTest
 
 final class PlaybackStateTests: XCTestCase {
     @MainActor
+    func testColdPlaybackStatusUsesTheSelectedAppLanguage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--playback-state-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        let status = app.descendants(matching: .any).matching(identifier: "home-playback-status")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Syncing playback status")).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testColdPlaybackStateSurvivesFullscreenUntilFirstPlayerSample() {
         let app = XCUIApplication()
-        app.launchArguments = ["--playback-state-fixture"]
+        app.launchArguments = ["--playback-state-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
 
         let homeStatus = app.descendants(matching: .any).matching(identifier: "home-playback-status")

@@ -1,0 +1,6 @@
+"在${applicationName}开启实时歌词" = "${applicationName}でライブ歌詞を開始";
+"在${applicationName}关闭实时歌词" = "${applicationName}でライブ歌詞を停止";
+"在${applicationName}开启悬浮歌词" = "${applicationName}でフローティング歌詞を開始";
+"在${applicationName}关闭悬浮歌词" = "${applicationName}でフローティング歌詞を停止";
+"在${applicationName}刷新歌词" = "${applicationName}で歌詞を更新";
+"打开${applicationName}" = "${applicationName}を開く";

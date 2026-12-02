@@ -31,6 +31,7 @@ struct LyrikaApp: App {
 
     private var playbackHome: some View {
         PlaybackHomeView(state: runtime.state)
+            .modifier(LyricsLanguageUpdates(state: runtime.state))
             .background(alignment: .topLeading) {
                 FloatingLyricsPiPHost(manager: runtime.state.surfaces.floatingLyrics)
                     .frame(width: 1, height: 1)
@@ -83,6 +84,7 @@ final class LyrikaRuntime {
             customHTTPProvider: { CustomHTTPSettingsStore.configuredProvider() },
             persistFuzzyMatch: { LyricsPlaybackPreferences.saveFuzzyMatch($0) },
             persistGlobalDelayMS: { LyricsPlaybackPreferences.saveGlobalDelayMS($0) },
+            lyricsTextEnhancer: SystemLyricsText.enhancer,
             log: { event in
                 acceptanceLogger.record(event)
                 playbackLogger.info(
@@ -91,6 +93,7 @@ final class LyrikaRuntime {
             }
         )
         state = AppState(coordinator: coordinator, acceptanceLogger: acceptanceLogger)
+        state.lyricsReportingEnabled = repository?.snapshot().featureFlags.enableErrorReporting == true
         _ = state.surfaces
     }
 
@@ -99,6 +102,7 @@ final class LyrikaRuntime {
               let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/main/config/lyrics-config.v1.json") else { return }
         do {
             try await configRefresher.refresh(from: endpoint)
+            state.lyricsReportingEnabled = configRepository?.snapshot().featureFlags.enableErrorReporting == true
             if let revision = configRepository?.snapshot().configRevision {
                 configLogger.info("event=config_refreshed revision=\(revision)")
             }

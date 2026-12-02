@@ -156,11 +156,11 @@ enum IntentCommand: Sendable {
     case liveActivityRefresh(show: Bool?, forceRestart: Bool?)
     case music(ButtonAction, fromLiveActivity: Bool)
     case liveActivityToggle(ActionType)
-    case floatingLyrics(ActionType, OpenPlayerType)
+    case floatingLyrics(ActionType, OpenPlayerType?)
     case openApp
 }
 
-private enum IntentExecution {
+enum IntentExecution {
     @MainActor
     static func perform(_ command: IntentCommand) async throws {
         #if LYRIKA_WIDGET_EXTENSION
@@ -185,11 +185,11 @@ enum PlaybackIntentError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .requiresApp: "请在 Lyrika 主 App 中执行此操作。"
-        case .unavailableLiveActivity: "实时歌词服务暂不可用。"
-        case .unavailableFloatingLyrics: "悬浮歌词服务暂不可用。"
-        case .unavailablePlayback: "当前音源无法执行播放操作。"
-        case .lyricsRefreshIncomplete: "当前歌曲的歌词尚未同步完成，请稍后刷新。"
+        case .requiresApp: String(localized: "请在 Lyrika 主 App 中执行此操作。")
+        case .unavailableLiveActivity: String(localized: "实时歌词服务暂不可用。")
+        case .unavailableFloatingLyrics: String(localized: "悬浮歌词服务暂不可用。")
+        case .unavailablePlayback: String(localized: "当前音源无法执行播放操作。")
+        case .lyricsRefreshIncomplete: String(localized: "当前歌曲的歌词尚未同步完成，请稍后刷新。")
         }
     }
 }

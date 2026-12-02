@@ -2,6 +2,8 @@ import Foundation
 import LyricsEngineKit
 
 public struct LyrikaSettingsStore {
+    public static let liveLyricsEnabledKey = "lyrika.v1.la.enabled"
+    public static let floatingLyricsActiveKey = "lyrika.v1.pip.controlIsActive"
     private static let sourceKey = "lyrika.v1.playbackSource"
     private static let widgetPremiumNoticeKey = "lyrika.v1.widget.showNotPremiumToast"
     public static let diagnosticTimestampKey = "lyrika.v1.debugOverlayEnabled"
@@ -40,5 +42,15 @@ public struct LyrikaSettingsStore {
     public var showsWidgetPremiumNotice: Bool {
         get { defaults.bool(forKey: Self.widgetPremiumNoticeKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.widgetPremiumNoticeKey) }
+    }
+
+    public var liveLyricsEnabled: Bool {
+        get { defaults.object(forKey: Self.liveLyricsEnabledKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.liveLyricsEnabledKey) }
+    }
+
+    public var floatingLyricsActive: Bool {
+        get { defaults.bool(forKey: Self.floatingLyricsActiveKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.floatingLyricsActiveKey) }
     }
 }

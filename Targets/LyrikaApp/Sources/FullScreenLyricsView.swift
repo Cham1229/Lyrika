@@ -106,6 +106,10 @@ struct FullScreenLyricsView: View {
             if let romaji = line.romaji {
                 Text(verbatim: romaji)
             }
+            let readings = annotatedReadings(for: line)
+            if !readings.isEmpty {
+                Text(verbatim: readings)
+            }
             if showsTranslations {
                 ForEach(line.translations.keys.sorted(), id: \.self) { language in
                     if let text = line.translations[language], !text.isEmpty {
@@ -115,5 +119,15 @@ struct FullScreenLyricsView: View {
             }
         }
         .font(.system(size: points, weight: .medium))
+    }
+
+    private func annotatedReadings(for line: LyricsLine) -> String {
+        line.furigana.compactMap { annotation in
+            guard annotation.charStart >= 0, annotation.charEnd > annotation.charStart,
+                  let start = line.text.index(line.text.startIndex, offsetBy: annotation.charStart, limitedBy: line.text.endIndex),
+                  let end = line.text.index(start, offsetBy: annotation.charEnd - annotation.charStart, limitedBy: line.text.endIndex)
+            else { return nil }
+            return "\(line.text[start..<end])（\(annotation.content)）"
+        }.joined(separator: " ")
     }
 }
