@@ -6,6 +6,7 @@ struct LyrikaWidget: WidgetBundle {
     var body: some Widget {
         LyricsWidget()
         CoverControlWidget()
+        LyricsLiveActivity()
     }
 }
 
