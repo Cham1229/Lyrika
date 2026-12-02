@@ -10,11 +10,43 @@ private let configLogger = Logger(subsystem: "com.lyrika.app", category: "remote
 @MainActor
 struct LyrikaApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var state: AppState
+    private let runtime = LyrikaRuntime.shared
+
+    var body: some Scene {
+        WindowGroup {
+            #if DEBUG
+            if let fixture = PlaybackLayoutFixture.launchFixture {
+                fixture
+            } else {
+                playbackHome
+            }
+            #else
+            playbackHome
+            #endif
+        }
+    }
+
+    private var playbackHome: some View {
+        PlaybackHomeView(state: runtime.state)
+            .task { await runtime.state.observePlayback() }
+            .task { await runtime.state.startPlayback() }
+            .task(id: scenePhase) {
+                if scenePhase == .active { await runtime.refreshLyricsPolicy() }
+            }
+    }
+}
+
+@MainActor
+final class LyrikaRuntime {
+    static let shared = LyrikaRuntime()
+
+    let state: AppState
     private let configRepository: ConfigRepository?
     private let configRefresher: ConfigRefresher?
 
-    init() {
+    private init() {
+        let acceptanceLogger = AcceptanceLogger()
+        acceptanceLogger.record("app_launch")
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         let repository = try? ConfigRepository(
             appVersion: appVersion, appGroupDirectory: AppGroupResolver.current.directory
@@ -45,45 +77,16 @@ struct LyrikaApp: App {
             persistFuzzyMatch: { LyricsPlaybackPreferences.saveFuzzyMatch($0) },
             persistGlobalDelayMS: { LyricsPlaybackPreferences.saveGlobalDelayMS($0) },
             log: { event in
+                acceptanceLogger.record(event)
                 playbackLogger.info(
                     "event=\(event.kind.rawValue, privacy: .public) generation=\(event.generation) source=\(event.source.rawValue, privacy: .public) track=\(event.trackKey, privacy: .private(mask: .hash)) timestamp_ms=\(event.timestampMilliseconds)"
                 )
             }
         )
-        _state = State(initialValue: AppState(coordinator: coordinator))
+        state = AppState(coordinator: coordinator, acceptanceLogger: acceptanceLogger)
     }
 
-    var body: some Scene {
-        WindowGroup {
-            #if DEBUG
-            if let fixture = PlaybackLayoutFixture.launchFixture {
-                fixture
-            } else {
-                playbackHome
-            }
-            #else
-            playbackHome
-            #endif
-        }
-    }
-
-    private var playbackHome: some View {
-        PlaybackHomeView(state: state)
-            .task { await state.observePlayback() }
-            .task { await state.startPlayback() }
-            .onOpenURL { url in
-                if url.isFileURL {
-                    Task { await state.openLyricsFile(url) }
-                } else {
-                    _ = state.spotifyQuick.handleOpenURL(url)
-                }
-            }
-            .task(id: scenePhase) {
-                if scenePhase == .active { await refreshLyricsPolicy() }
-            }
-    }
-
-    private func refreshLyricsPolicy() async {
+    func refreshLyricsPolicy() async {
         guard let configRefresher,
               let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/integration/lyrika-p0/config/lyrics-config.v1.json") else { return }
         do {

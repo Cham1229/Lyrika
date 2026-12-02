@@ -12,7 +12,14 @@ import UIKit
 public final class AppleMusicPlayback {
     public enum Command { case previous, togglePlayback, next }
 
+    private enum PlaybackError: LocalizedError {
+        case unavailable
+
+        var errorDescription: String? { "当前无法控制或同步 Apple Music。" }
+    }
+
     private let coordinator: PlaybackCoordinator
+    private let authorizationReturned: @MainActor (Bool) -> Void
     public private(set) var authorization = MusicAuthorization.currentStatus
     public private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     public private(set) var requestingAuthorization = false
@@ -30,8 +37,9 @@ public final class AppleMusicPlayback {
         let localArtwork: UIImage?
     }
 
-    public init(coordinator: PlaybackCoordinator) {
+    public init(coordinator: PlaybackCoordinator, authorizationReturned: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.coordinator = coordinator
+        self.authorizationReturned = authorizationReturned
     }
 
     public var isAuthorized: Bool { authorization == .authorized }
@@ -39,7 +47,8 @@ public final class AppleMusicPlayback {
     public func requestAuthorization() async {
         guard authorization == .notDetermined, !requestingAuthorization else { return }
         requestingAuthorization = true
-        _ = await MusicAuthorization.request()
+        let status = await MusicAuthorization.request()
+        authorizationReturned(status == .authorized)
         requestingAuthorization = false
         refreshPermissions()
     }
@@ -67,10 +76,13 @@ public final class AppleMusicPlayback {
     }
 
     public func observe() async {
-        guard (await coordinator.connection).source == .appleMusic, !Task.isCancelled else { return }
+        let connection = await coordinator.connection
+        guard connection.source == .appleMusic, !Task.isCancelled else { return }
         if !isAuthorized {
             clearEntry()
-            await coordinator.selectSource(.appleMusic)
+            if await coordinator.projection.track != nil {
+                await coordinator.receive(.idle(observedAt: Date()), from: connection)
+            }
             return
         }
 
@@ -78,10 +90,6 @@ public final class AppleMusicPlayback {
         let (events, continuation) = AsyncStream.makeStream(
             of: PlaybackSampleSource.self, bufferingPolicy: .bufferingNewest(1)
         )
-        let (observations, output) = AsyncStream.makeStream(
-            of: PlaybackObservation.self, bufferingPolicy: .bufferingNewest(8)
-        )
-        output.onTermination = { _ in continuation.finish() }
         signals = continuation
         let queueChanges = player.queue.objectWillChange.sink { _ in continuation.yield(.musicKitQueue) }
         let stateChanges = player.state.objectWillChange.sink { _ in continuation.yield(.musicKitState) }
@@ -89,20 +97,30 @@ public final class AppleMusicPlayback {
             queueChanges.cancel()
             stateChanges.cancel()
             continuation.finish()
-            output.finish()
         }
 
-        await coordinator.selectSource(.appleMusic, observe: { observations })
         continuation.yield(.musicKitQueue)
         // Consume after objectWillChange returns so the sample reflects the new value.
         for await source in events {
             guard !Task.isCancelled else { return }
             guard MusicAuthorization.currentStatus == .authorized else {
                 refreshPermissions()
+                clearEntry()
+                await coordinator.receive(.idle(observedAt: Date()), from: connection)
                 return
             }
-            output.yield(sample(player: player, source: source))
+            await coordinator.receive(sample(player: player, source: source), from: connection)
         }
+    }
+
+    public func resample() async throws {
+        let connection = await coordinator.connection
+        guard connection.source == .appleMusic, MusicAuthorization.currentStatus == .authorized else {
+            throw PlaybackError.unavailable
+        }
+        try Task.checkCancellation()
+        let observation = sample(player: .shared, source: .intentRefresh)
+        await coordinator.receive(observation, from: connection)
     }
 
     public func isCurrent(_ track: LyricsEngineKit.MusicTrack) -> Bool {
@@ -116,12 +134,19 @@ public final class AppleMusicPlayback {
     }
 
     public func run(_ command: Command, for track: LyricsEngineKit.MusicTrack) async {
+        try? await runControl(command, for: track)
+    }
+
+    public func runControl(_ command: Command, for track: LyricsEngineKit.MusicTrack) async throws {
         guard (await coordinator.connection).source == .appleMusic,
-              MusicAuthorization.currentStatus == .authorized, isCurrent(track), !runningCommand else { return }
+              MusicAuthorization.currentStatus == .authorized, isCurrent(track), !runningCommand else {
+            throw PlaybackError.unavailable
+        }
         let player = SystemMusicPlayer.shared
         guard player.queue.currentEntry?.id == track.ephemeralID,
-              player.state.playbackStatus != .stopped else { return }
+              player.state.playbackStatus != .stopped else { throw PlaybackError.unavailable }
 
+        try Task.checkCancellation()
         runningCommand = true
         commandFailed = false
         defer {
@@ -136,13 +161,14 @@ public final class AppleMusicPlayback {
                 switch player.state.playbackStatus {
                 case .playing: player.pause()
                 case .paused: try await player.play()
-                default: break
+                default: throw PlaybackError.unavailable
                 }
             case .next:
                 try await player.skipToNextEntry()
             }
         } catch {
             commandFailed = isCurrent(track)
+            throw error
         }
     }
 

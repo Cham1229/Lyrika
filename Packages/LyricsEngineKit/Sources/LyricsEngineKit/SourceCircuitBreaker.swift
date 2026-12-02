@@ -65,10 +65,11 @@ struct SourceCircuitBreaker {
         }
     }
 
+    @discardableResult
     mutating func end(
         _ permit: Permit, outcome: SourceSearchOutcome, at now: Date, policy: LyricsRemoteConfig.CircuitBreaker
-    ) {
-        guard permit.epoch == epoch else { return }
+    ) -> Bool {
+        guard permit.epoch == epoch else { return false }
         let failures: Int
         let cooldown: TimeInterval
         let maximum = TimeInterval(max(1, policy.maxCooldownSeconds))
@@ -79,7 +80,7 @@ struct SourceCircuitBreaker {
         case let (.halfOpen(probe, previousCooldown), permitted) where probe == permitted:
             failures = policy.failureThreshold
             cooldown = min(previousCooldown * 2, maximum)
-        default: return
+        default: return false
         }
         switch outcome {
         case .healthy, .instrumental:
@@ -89,12 +90,14 @@ struct SourceCircuitBreaker {
             if failures >= policy.failureThreshold {
                 phase = .open(until: now.addingTimeInterval(cooldown), cooldown: cooldown)
                 epoch = UUID()
+                return true
             } else {
                 phase = .closed(failures: failures)
             }
         case .failed(false), .cancelled:
             cancel(permit)
         }
+        return false
     }
 
     mutating func cancel(_ permit: Permit) {

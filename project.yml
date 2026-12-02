@@ -27,6 +27,7 @@ targets:
     platform: iOS
     sources:
       - Targets/LyrikaApp/Sources
+      - Targets/LyrikaIntents/Sources
       - path: Targets/LyrikaApp/Resources
         buildPhase: resources
     info:
@@ -37,6 +38,9 @@ targets:
         LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID: $(LYRIKA_SPOTIFY_APP_REMOTE_CLIENT_ID)
         LSApplicationQueriesSchemes: [spotify, music]
         CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.lyrika.deep-link
+            CFBundleURLSchemes: [lyrika]
           - CFBundleTypeRole: Editor
             CFBundleURLName: com.lyrika.spotify-sdk
             CFBundleURLSchemes: [lyrika-spotify-sdk]
@@ -98,6 +102,7 @@ targets:
     platform: iOS
     sources:
       - Targets/LyrikaWidgetExtension/Sources
+      - Targets/LyrikaIntents/Sources
       - path: Targets/LyrikaWidgetExtension/Resources
         buildPhase: resources
     info:
@@ -117,6 +122,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lyrika.app.widget
         APPLICATION_EXTENSION_API_ONLY: "YES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) LYRIKA_WIDGET_EXTENSION
         SKIP_INSTALL: "YES"
     dependencies:
       - package: LyricsEngineKit

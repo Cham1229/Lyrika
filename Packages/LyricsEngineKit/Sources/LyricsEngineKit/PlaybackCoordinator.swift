@@ -47,6 +47,7 @@ public struct PlaybackTimingEvent: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case trackConfirmed, lyricsWithdrawn, lookupStarted, onlineLookupStarted
         case timelineReady, fullscreenRendered, noMatch, instrumental, lookupFailed
+        case providerResult, providerCircuitOpen, reconnectRecovered
     }
 
     public let kind: Kind
@@ -54,6 +55,9 @@ public struct PlaybackTimingEvent: Equatable, Sendable {
     public let generation: UInt64
     public let trackKey: String
     public let timestampMilliseconds: Double
+    public let monotonicMilliseconds: Double
+    public let position: TimeInterval?
+    public let detail: [String: String]
 }
 
 public struct PlaybackProjection: Equatable, Sendable {
@@ -231,6 +235,7 @@ public actor PlaybackCoordinator {
             }
             let sample = playback.constrained(to: track.duration)
             projection.lastConfirmedAt = observedAt
+            let recovered = projection.isReconnecting
             projection.phase = .active
             let changedTrack = projection.track != track
             projection.track = track
@@ -239,10 +244,10 @@ public actor PlaybackCoordinator {
                 let round = PlaybackRound(
                     generation: playbackGeneration, trackKey: track.dedupKey, connectionID: connection.id
                 )
-                emit(.trackConfirmed, for: round)
+                projection.playback = sample
+                emit(.trackConfirmed, for: round, detail: ["source": sample.source.rawValue])
                 clearLyrics(withdrawal: projection.round == nil ? nil : round)
                 projection.round = round
-                projection.playback = sample
                 trackOverride = (try? track.stableKey.flatMap { try storage?.trackOverride(for: $0) })
                     ?? UserTrackOverride(trackKey: track.stableKey)
                 reloadLyrics(for: track, round: round)
@@ -252,6 +257,9 @@ public actor PlaybackCoordinator {
             }
             projection.isReconnecting = false
             projection.isPendingSync = false
+            if recovered, let round = projection.round {
+                emit(.reconnectRecovered, for: round, detail: ["source": sample.source.rawValue])
+            }
         }
         publish()
     }
@@ -451,12 +459,13 @@ public actor PlaybackCoordinator {
     }
 
     public func recordFullscreenRender(
-        _ line: LyricsLine, for round: PlaybackRound, evaluatedAt: Date, renderedAt: Date = Date()
+        _ line: LyricsLine, for round: PlaybackRound, evaluatedAt: Date, renderedAt: Date = Date(),
+        monotonicMilliseconds: Double = ProcessInfo.processInfo.systemUptime * 1_000
     ) {
         guard projection.round == round, !didRenderFullscreen,
               projection.currentLine(at: evaluatedAt) == line else { return }
         didRenderFullscreen = true
-        emit(.fullscreenRendered, for: round, at: renderedAt)
+        emit(.fullscreenRendered, for: round, at: renderedAt, monotonicMilliseconds: monotonicMilliseconds)
     }
 
     private func startLookup(for track: MusicTrack, round: PlaybackRound, selection: ManualLyricSelection? = nil) {
@@ -470,6 +479,10 @@ public actor PlaybackCoordinator {
         let cacheRevision = autoCacheRevision
         let fuzzyMatch = fuzzyMatch
         let customHTTPProvider = customHTTPProvider
+        let source = connection.source
+        let log = log
+        let now = now
+        let playback = projection.playback
         lookupID = id
         lookupTask = Task { [weak self] in
             guard !Task.isCancelled, await self?.beginLookup(for: round, id: id) == true else { return }
@@ -488,7 +501,17 @@ public actor PlaybackCoordinator {
                 result = await lookup(track, started)
             } else if let searchEngine {
                 result = await searchEngine.lookup(
-                    track, fuzzyMatch: fuzzyMatch, customHTTPProvider: customHTTPProvider(), onlineRequestStarted: started
+                    track, fuzzyMatch: fuzzyMatch, customHTTPProvider: customHTTPProvider(), onlineRequestStarted: started,
+                    diagnostic: { diagnostic in
+                        let date = now()
+                        log(PlaybackTimingEvent(
+                            kind: diagnostic.kind, source: source, generation: round.generation, trackKey: round.trackKey,
+                            timestampMilliseconds: (date.timeIntervalSince1970 * 1_000).rounded(),
+                            monotonicMilliseconds: ProcessInfo.processInfo.systemUptime * 1_000,
+                            position: playback?.extrapolatedPosition(at: date),
+                            detail: ["provider": diagnostic.provider.rawValue, "outcome": diagnostic.outcome]
+                        ))
+                    }
                 )
             } else {
                 result = .failed
@@ -545,10 +568,16 @@ public actor PlaybackCoordinator {
         if let withdrawal { emit(.lyricsWithdrawn, for: withdrawal) }
     }
 
-    private func emit(_ kind: PlaybackTimingEvent.Kind, for round: PlaybackRound, at date: Date? = nil) {
+    private func emit(
+        _ kind: PlaybackTimingEvent.Kind, for round: PlaybackRound, at date: Date? = nil,
+        monotonicMilliseconds: Double = ProcessInfo.processInfo.systemUptime * 1_000, detail: [String: String] = [:]
+    ) {
+        let wall = date ?? now()
         log(PlaybackTimingEvent(
             kind: kind, source: connection.source, generation: round.generation, trackKey: round.trackKey,
-            timestampMilliseconds: ((date ?? now()).timeIntervalSince1970 * 1_000).rounded()
+            timestampMilliseconds: (wall.timeIntervalSince1970 * 1_000).rounded(),
+            monotonicMilliseconds: monotonicMilliseconds, position: projection.playback?.extrapolatedPosition(at: wall),
+            detail: detail
         ))
     }
 

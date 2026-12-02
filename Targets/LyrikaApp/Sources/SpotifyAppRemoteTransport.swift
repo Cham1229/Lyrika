@@ -87,6 +87,16 @@ final class SpotifyAppRemoteTransport: SpotifyAppRemoteTransporting {
         session?.disconnect()
     }
 
+    func playback() async throws -> PlaybackObservation {
+        guard let session else { throw SpotifyAppRemoteActionError.disconnected }
+        return try await session.playback()
+    }
+
+    func control(_ command: SpotifyAppRemoteControl) async throws {
+        guard let session else { throw SpotifyAppRemoteActionError.disconnected }
+        try await session.control(command)
+    }
+
     private func finishAuthorization(token: String?) {
         let completion = authorizationCompletion
         cancelAuthorization()
@@ -161,14 +171,66 @@ private final class SpotifyAppRemoteSession: NSObject,
         publish(playerState, source: .appRemotePush)
     }
 
-    private func publish(_ state: SPTAppRemotePlayerState, source: PlaybackSampleSource) {
-        guard let receive else { return }
-        let date = Date()
-        let item = state.track
-        guard !item.uri.isEmpty else {
-            receive(.playback(.idle(observedAt: date)))
-            return
+    func playback() async throws -> PlaybackObservation {
+        guard remote.isConnected, let player = remote.playerAPI else { throw SpotifyAppRemoteActionError.disconnected }
+        let requestedAt = Date()
+        return try await request({ player.getPlayerState($0) }) { result in
+            guard let state = result as? SPTAppRemotePlayerState else { return nil }
+            return Self.observation(state, source: .intentRefresh, at: requestedAt)
         }
+    }
+
+    func control(_ command: SpotifyAppRemoteControl) async throws {
+        guard remote.isConnected, let player = remote.playerAPI else { throw SpotifyAppRemoteActionError.disconnected }
+        let _: Void = try await request({ callback in
+            switch command {
+            case .previous: player.skip(toPrevious: callback)
+            case .pause: player.pause(callback)
+            case .play: player.resume(callback)
+            case .next: player.skip(toNext: callback)
+            }
+        }) { _ in () }
+    }
+
+    private func request<Value: Sendable>(
+        _ send: (SPTAppRemoteCallback) -> Void, decode: @escaping (Any?) -> Value?
+    ) async throws -> Value {
+        let (responses, continuation) = AsyncThrowingStream<Value, Error>.makeStream()
+        defer { continuation.finish() }
+        send { result, error in
+            if let error {
+                continuation.finish(throwing: error)
+            } else if let value = decode(result) {
+                continuation.yield(value)
+                continuation.finish()
+            } else {
+                continuation.finish(throwing: SpotifyAppRemoteActionError.disconnected)
+            }
+        }
+        return try await withThrowingTaskGroup(of: Value.self) { tasks in
+            tasks.addTask {
+                for try await response in responses { return response }
+                throw CancellationError()
+            }
+            tasks.addTask {
+                try await Task.sleep(for: .seconds(4))
+                throw SpotifyAppRemoteActionError.timedOut
+            }
+            defer { tasks.cancelAll() }
+            guard let response = try await tasks.next() else { throw CancellationError() }
+            return response
+        }
+    }
+
+    private func publish(_ state: SPTAppRemotePlayerState, source: PlaybackSampleSource) {
+        receive?(.playback(Self.observation(state, source: source, at: Date())))
+    }
+
+    private static func observation(
+        _ state: SPTAppRemotePlayerState, source: PlaybackSampleSource, at date: Date
+    ) -> PlaybackObservation {
+        let item = state.track
+        guard !item.uri.isEmpty else { return .idle(observedAt: date) }
         let track = MusicTrack(
             platform: .spotify, stableKey: PlatformTrackKey(platform: .spotify, rawID: item.uri),
             ephemeralID: item.uri, title: item.name, artist: item.artist.name, album: item.album.name,
@@ -178,7 +240,7 @@ private final class SpotifyAppRemoteSession: NSObject,
             status: state.isPaused ? .paused : .playing, rawPosition: TimeInterval(state.playbackPosition) / 1_000,
             duration: track.duration, playbackRate: Double(state.playbackSpeed), observedAt: date, source: source
         )
-        receive(.playback(.track(track, playback)))
+        return .track(track, playback)
     }
 }
 

@@ -9,6 +9,7 @@ import WidgetKit
 
 @MainActor
 final class PlaybackSnapshotPublication {
+    private static let premiumNoticeKey = "lyrika.v1.widget.showNotPremiumToast"
     private struct ArtworkRequest: Equatable {
         let round: PlaybackRound
         let url: URL
@@ -21,6 +22,22 @@ final class PlaybackSnapshotPublication {
     private var artworkRequest: ArtworkRequest?
     private var widgetSnapshot: CurrentPlaybackSnapshot?
     private var widgetLine: String?
+
+    func refreshWidget(using projection: PlaybackProjection) async throws {
+        if let snapshot = try await writer.publish(projection) {
+            didPublish(snapshot, forceReload: true)
+        } else {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    func setWidgetPremiumNotice(_ visible: Bool) {
+        guard let groupID = AppGroupResolver.current.groupID,
+              let defaults = UserDefaults(suiteName: groupID),
+              defaults.bool(forKey: Self.premiumNoticeKey) != visible else { return }
+        defaults.set(visible, forKey: Self.premiumNoticeKey)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
 
     init(coordinator: PlaybackCoordinator) {
         // The app keeps this subscriber for its lifetime, including background observations.
@@ -71,10 +88,11 @@ final class PlaybackSnapshotPublication {
         }
     }
 
-    private func didPublish(_ snapshot: CurrentPlaybackSnapshot) {
+    private func didPublish(_ snapshot: CurrentPlaybackSnapshot, forceReload: Bool = false) {
         let line = snapshot.currentLine(at: .now)?.text
         logger.info("event=snapshot_written id=\(snapshot.id.uuidString, privacy: .public) generation=\(snapshot.playbackGeneration) phase=\(snapshot.phase.rawValue, privacy: .public) lyric=\(line != nil) artwork=\(snapshot.artworkJPEG != nil)")
-        if widgetSnapshot?.phase != snapshot.phase || widgetSnapshot?.track != snapshot.track
+        if forceReload || widgetSnapshot?.phase != snapshot.phase || widgetSnapshot?.track != snapshot.track
+            || widgetSnapshot?.playback?.status != snapshot.playback?.status
             || widgetSnapshot?.lyrics != snapshot.lyrics || widgetLine != line
             || widgetSnapshot?.artworkJPEG != snapshot.artworkJPEG {
             WidgetCenter.shared.reloadAllTimelines()

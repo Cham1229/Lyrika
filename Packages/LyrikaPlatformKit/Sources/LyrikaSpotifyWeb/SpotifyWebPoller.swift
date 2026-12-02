@@ -18,7 +18,8 @@ public struct SpotifyWebPoller: Sendable {
     /// The coordinator owns the stream. Switching away terminates it and cancels the active HTTP read.
     public func observations(
         isForeground: @escaping @Sendable () async -> Bool = { true },
-        report: @escaping @Sendable (SpotifyWebError?) async -> Void = { _ in }
+        report: @escaping @Sendable (SpotifyWebError?) async -> Void = { _ in },
+        reportRateLimit: @escaping @Sendable (TimeInterval) async -> Void = { _ in }
     ) -> AsyncStream<PlaybackObservation> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: PlaybackObservation.self, bufferingPolicy: .bufferingNewest(1)
@@ -40,6 +41,7 @@ public struct SpotifyWebPoller: Sendable {
                     guard !Task.isCancelled else { return }
                     let problem = error as? SpotifyWebError ?? .networkUnavailable
                     if case let .rateLimited(retryAfter) = problem {
+                        await reportRateLimit(retryAfter)
                         delay = retryAfter
                     } else {
                         await report(problem)

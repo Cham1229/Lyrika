@@ -2,12 +2,15 @@ import Foundation
 import Observation
 import LyricsEngineKit
 import LyrikaAppleMusic
+import LyrikaPlatformKit
 import LyrikaSpotifyAppRemote
+import LyrikaSpotifyWeb
 
 @MainActor
 @Observable
 final class AppState {
     let coordinator: PlaybackCoordinator
+    let acceptanceLogger: AcceptanceLogger
     private let snapshotPublication: PlaybackSnapshotPublication
     let appleMusic: AppleMusicPlayback
     let spotifyQuick: SpotifyAppRemotePlayback
@@ -18,18 +21,28 @@ final class AppState {
     private(set) var openedLyricsFile: LocalLyricsFile?
     var lyricsFileOpenProblem: LyricsActionProblem?
     private(set) var isBindingOpenedLyricsFile = false
-    private var startedPlayback = false
+    private let actions = AppActionQueue()
     private var lyricsFileOpenID: UUID?
     @ObservationIgnored private var appleObservation: Task<Void, Never>?
+    @ObservationIgnored private var startup: Task<Void, Never>?
+    @ObservationIgnored private var refreshLiveActivity: (@MainActor (Bool?, Bool?) async throws -> Void)?
+    @ObservationIgnored private var toggleLiveActivity: (@MainActor (ActionType) async throws -> Void)?
+    @ObservationIgnored private var showFloatingLyrics: (@MainActor (ActionType, OpenPlayerType) async throws -> Void)?
+    @ObservationIgnored private var queryFloatingLyrics: (@MainActor () -> Bool)?
 
     private static let sourcePreference = "lyrika.v1.playbackSource"
 
-    init(coordinator: PlaybackCoordinator) {
+    init(coordinator: PlaybackCoordinator, acceptanceLogger: AcceptanceLogger) {
         self.coordinator = coordinator
+        self.acceptanceLogger = acceptanceLogger
         snapshotPublication = PlaybackSnapshotPublication(coordinator: coordinator)
-        appleMusic = AppleMusicPlayback(coordinator: coordinator)
+        appleMusic = AppleMusicPlayback(coordinator: coordinator) { authorized in
+            acceptanceLogger.record("auth_return", source: .appleMusic, detail: ["authorized": String(authorized)])
+        }
         spotifyQuick = SpotifyAppRemotePlayback(coordinator: coordinator, transport: SpotifyAppRemoteTransport())
-        spotifyWeb = SpotifyWebPlayback(coordinator: coordinator)
+        spotifyWeb = SpotifyWebPlayback(coordinator: coordinator) {
+            acceptanceLogger.record("auth_return", source: .spotifyWeb)
+        }
         let saved = UserDefaults.standard.string(forKey: Self.sourcePreference)
         selectedSource = saved.flatMap(PlaybackSource.init(rawValue:)) ?? .appleMusic
     }
@@ -39,18 +52,27 @@ final class AppState {
     }
 
     func startPlayback() async {
-        guard !startedPlayback else { return }
-        startedPlayback = true
-        await activate(selectedSource)
+        if let startup {
+            await startup.value
+            return
+        }
+        let task = Task { await activate(selectedSource) }
+        startup = task
+        await task.value
     }
 
     func selectPlaybackSource(_ source: PlaybackSource) async {
-        guard selectedSource != source else { return }
-        await activate(source)
+        try? await actions.run { [self] in
+            await startPlayback()
+            try Task.checkCancellation()
+            guard selectedSource != source else { return }
+            snapshotPublication.setWidgetPremiumNotice(false)
+            await activate(source)
+        }
     }
 
     func refreshAppleMusicObservation() {
-        guard startedPlayback, selectedSource == .appleMusic, !isSwitchingSource else { return }
+        guard startup != nil, selectedSource == .appleMusic, !isSwitchingSource else { return }
         startAppleObservation()
     }
 
@@ -139,8 +161,164 @@ final class AppState {
 
     func reportFullscreenLine(_ line: LyricsLine, round: PlaybackRound, evaluatedAt: Date) {
         let renderedAt = Date()
+        let monoMS = ProcessInfo.processInfo.systemUptime * 1_000
         Task {
-            await coordinator.recordFullscreenRender(line, for: round, evaluatedAt: evaluatedAt, renderedAt: renderedAt)
+            await coordinator.recordFullscreenRender(
+                line, for: round, evaluatedAt: evaluatedAt, renderedAt: renderedAt, monotonicMilliseconds: monoMS
+            )
+        }
+    }
+}
+
+@MainActor
+extension AppState {
+    func installLiveActivityActions(
+        refresh: @escaping @MainActor (Bool?, Bool?) async throws -> Void,
+        toggle: @escaping @MainActor (ActionType) async throws -> Void
+    ) {
+        refreshLiveActivity = refresh
+        toggleLiveActivity = toggle
+    }
+
+    func installFloatingLyricsActions(
+        show: @escaping @MainActor (ActionType, OpenPlayerType) async throws -> Void,
+        isActive: @escaping @MainActor () -> Bool
+    ) {
+        showFloatingLyrics = show
+        queryFloatingLyrics = isActive
+    }
+
+    func floatingLyricsIsActive() async throws -> Bool {
+        try await actions.run { [self] in
+            guard let queryFloatingLyrics else { throw PlaybackIntentError.unavailableFloatingLyrics }
+            return queryFloatingLyrics()
+        }
+    }
+
+    func performIntent(_ command: IntentCommand) async throws {
+        try await actions.run { [self] in
+            switch command {
+            case .widgetRefresh, .music(.refresh, fromLiveActivity: false):
+                let projection = try await resample()
+                try await snapshotPublication.refreshWidget(using: projection)
+            case let .liveActivityRefresh(show, forceRestart):
+                try await refreshLiveActivityFromIntent(show: show, forceRestart: forceRestart)
+            case let .liveActivityToggle(action):
+                guard let toggleLiveActivity else { throw PlaybackIntentError.unavailableLiveActivity }
+                if action != .close { await startPlayback() }
+                try await toggleLiveActivity(action)
+            case .music(.refresh, fromLiveActivity: true):
+                try await refreshLiveActivityFromIntent(show: nil, forceRestart: nil)
+            case let .music(action, fromLiveActivity):
+                try await performMusicAction(action, fromWidget: !fromLiveActivity)
+            case let .floatingLyrics(action, player):
+                guard let showFloatingLyrics else { throw PlaybackIntentError.unavailableFloatingLyrics }
+                if action != .close { await startPlayback() }
+                try await showFloatingLyrics(action, player)
+            case .openApp:
+                // openAppWhenRun has already requested foreground activation.
+                break
+            }
+        }
+    }
+
+    @discardableResult
+    func resampleCurrentSource() async throws -> PlaybackProjection {
+        try await actions.run { [self] in try await resample() }
+    }
+
+    func runMusicAction(_ action: ButtonAction, for round: PlaybackRound) async {
+        try? await actions.run { [self] in try await performMusicAction(action, expectedRound: round) }
+    }
+
+    func handleSpotifySDKCallback(_ url: URL) {
+        if spotifyQuick.handleOpenURL(url) {
+            acceptanceLogger.record("auth_return", source: .spotifyAppRemote)
+        }
+    }
+
+    private func resample() async throws -> PlaybackProjection {
+        await startPlayback()
+        try Task.checkCancellation()
+        switch selectedSource {
+        case .appleMusic: try await appleMusic.resample()
+        case .spotifyAppRemote: try await spotifyQuick.resample()
+        case .spotifyWeb: try await spotifyWeb.resample()
+        }
+        return await coordinator.projection
+    }
+
+    private func refreshLiveActivityFromIntent(show: Bool?, forceRestart: Bool?) async throws {
+        guard let refreshLiveActivity else { throw PlaybackIntentError.unavailableLiveActivity }
+        if show != false { _ = try await resample() }
+        try await refreshLiveActivity(show, forceRestart)
+    }
+
+    private func performMusicAction(
+        _ action: ButtonAction, expectedRound: PlaybackRound? = nil, fromWidget: Bool = false
+    ) async throws {
+        let projection: PlaybackProjection
+        if let expectedRound {
+            projection = await coordinator.projection
+            guard projection.round == expectedRound else { throw PlaybackIntentError.unavailablePlayback }
+        } else {
+            projection = try await resample()
+        }
+        guard projection.phase == .active, !projection.isReconnecting,
+              let track = projection.track, let sample = projection.playback else {
+            throw PlaybackIntentError.unavailablePlayback
+        }
+        guard let command = action.playbackCommand(isPlaying: sample.isPlaying) else {
+            throw PlaybackIntentError.unavailablePlayback
+        }
+
+        switch selectedSource {
+        case .appleMusic:
+            try await appleMusic.runControl(command.appleMusic, for: track)
+        case .spotifyAppRemote:
+            try await spotifyQuick.runControl(command.appRemote)
+        case .spotifyWeb:
+            do {
+                try await spotifyWeb.runControl(command, track: track)
+                snapshotPublication.setWidgetPremiumNotice(false)
+            } catch SpotifyWebError.premiumRequired {
+                if fromWidget { snapshotPublication.setWidgetPremiumNotice(true) }
+                throw SpotifyWebError.premiumRequired
+            }
+        }
+        // A command may succeed even if the follow-up sample is temporarily unavailable.
+        if expectedRound == nil, let current = try? await resample() {
+            try? await snapshotPublication.refreshWidget(using: current)
+        }
+    }
+}
+
+private extension ButtonAction {
+    func playbackCommand(isPlaying: Bool) -> SpotifyWebControl? {
+        switch self {
+        case .prev: .previous
+        case .playPause: isPlaying ? .pause : .play
+        case .next: .next
+        case .refresh: nil
+        }
+    }
+}
+
+private extension SpotifyWebControl {
+    var appleMusic: AppleMusicPlayback.Command {
+        switch self {
+        case .previous: .previous
+        case .play, .pause: .togglePlayback
+        case .next: .next
+        }
+    }
+
+    var appRemote: SpotifyAppRemoteControl {
+        switch self {
+        case .previous: .previous
+        case .pause: .pause
+        case .play: .play
+        case .next: .next
         }
     }
 }
