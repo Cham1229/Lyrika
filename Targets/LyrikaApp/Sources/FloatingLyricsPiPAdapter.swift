@@ -103,12 +103,14 @@ final class FloatingLyricsPiPAdapter: NSObject, AVPictureInPictureControllerDele
         receive(.started)
     }
 
-    func pictureInPictureController(
+    nonisolated func pictureInPictureController(
         _ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error
     ) {
-        guard self.controller === controller else { return }
-        player?.pause()
-        receive(.failed(error))
+        Task { @MainActor [weak self, weak controller] in
+            guard let self, let controller, self.controller === controller else { return }
+            player?.pause()
+            receive(.failed(error))
+        }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {

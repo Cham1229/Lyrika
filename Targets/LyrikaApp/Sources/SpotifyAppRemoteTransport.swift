@@ -193,7 +193,7 @@ private final class SpotifyAppRemoteSession: NSObject,
     }
 
     private func request<Value: Sendable>(
-        _ send: (SPTAppRemoteCallback) -> Void, decode: @escaping (Any?) -> Value?
+        _ send: (@escaping SPTAppRemoteCallback) -> Void, decode: @escaping (Any?) -> Value?
     ) async throws -> Value {
         let (responses, continuation) = AsyncThrowingStream<Value, Error>.makeStream()
         defer { continuation.finish() }
