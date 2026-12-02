@@ -175,6 +175,35 @@ final class LyricsSearchTests: XCTestCase {
         XCTAssertLessThan(startedAt.duration(to: ContinuousClock().now), .milliseconds(300))
     }
 
+    func testFiveSourcesKeepDisplayingLyricsWithTwoUnavailableProviders() async throws {
+        let transport = FiveSourceOutageTransport()
+        let coordinator = try makeCoordinator([
+            AMLLLyricsProvider(httpClient: transport),
+            NetEaseLyricsProvider(httpClient: transport),
+            QQMusicLyricsProvider(httpClient: transport),
+            KugouLyricsProvider(httpClient: transport),
+            LRCLIBProvider(httpClient: transport),
+        ])
+
+        for round in 1...5 {
+            let projection = await play(coordinator, id: "\(round)")
+            XCTAssertEqual(projection.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "Reliable line")
+            guard case let .timeline(lyrics) = projection.lyrics else {
+                return XCTFail("Expected synchronized lyrics in round \(round)")
+            }
+            XCTAssertEqual(lyrics.metadata.provider, .lrclib)
+        }
+
+        let requests = await transport.requestsByHost
+        XCTAssertEqual(requests, [
+            "raw.githubusercontent.com": 5,
+            "music.163.com": 4,
+            "u.y.qq.com": 3,
+            "lyrics.kugou.com": 5,
+            "lrclib.net": 5,
+        ])
+    }
+
     func testMissesResetFailuresAndOnlyTheFailingSourceCoolsDown() async throws {
         let clock = TestWallClock()
         let repository = try temporaryRepository()
@@ -395,6 +424,30 @@ final class LyricsSearchTests: XCTestCase {
         await fulfillment(of: [updated], timeout: 4)
         observer.cancel()
         return await coordinator.projection
+    }
+}
+
+private actor FiveSourceOutageTransport: HTTPClientProtocol {
+    private(set) var requestsByHost: [String: Int] = [:]
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let host = try XCTUnwrap(request.url?.host)
+        requestsByHost[host, default: 0] += 1
+        switch host {
+        case "raw.githubusercontent.com", "lyrics.kugou.com":
+            return (Data(), try response(request, status: 404))
+        case "music.163.com":
+            let status = requestsByHost[host] == 1 ? 404 : 429
+            return (Data(), try response(request, status: status))
+        case "u.y.qq.com":
+            return (Data(), try response(request, status: 403))
+        case "lrclib.net":
+            let json = #"{"id":42,"trackName":"Song","artistName":"Artist","duration":180,"syncedLyrics":"[00:02.00]Reliable line"}"#
+            return (Data(json.utf8), try response(request, status: 200))
+        default:
+            XCTFail("Unexpected source host: \(host)")
+            throw URLError(.unsupportedURL)
+        }
     }
 }
 
