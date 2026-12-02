@@ -98,7 +98,7 @@ final class LyrikaRuntime {
 
     func refreshLyricsPolicy() async {
         guard let configRefresher,
-              let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/integration/lyrika-p0/config/lyrics-config.v1.json") else { return }
+              let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/main/config/lyrics-config.v1.json") else { return }
         do {
             try await configRefresher.refresh(from: endpoint)
             if let revision = configRepository?.snapshot().configRevision {
