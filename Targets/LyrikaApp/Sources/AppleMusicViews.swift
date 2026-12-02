@@ -67,6 +67,7 @@ struct PlaybackSettingsView: View {
             }
             GlobalLyricsDelaySettingsSection(state: state)
             LyricsSearchSettingsSection(state: state)
+            AcceptanceDiagnosticsSection(state: state)
             Section("帮助与关于") {
                 NavigationLink("使用帮助") { PlaybackHelpView() }
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {

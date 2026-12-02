@@ -1,4 +1,5 @@
 import LyricsEngineKit
+import LyrikaPlatformKit
 import MusicKit
 import SwiftUI
 import UIKit
@@ -13,6 +14,7 @@ struct PlaybackHomeView: View {
     private var opensFullscreenOnLaunch = false
     @State private var pendingFullscreenOnLaunch: Bool?
     @State private var showsFullscreen = false
+    @State private var pendingLyricsSearch = false
     @State private var showsOfflinePreview = false
     @State private var navigation: [PlaybackRoute] = []
     private let offlineTrack = OfflineTrack.load()
@@ -30,6 +32,9 @@ struct PlaybackHomeView: View {
 
     var body: some View {
         playbackNavigation
+        #if DEBUG
+        .modifier(AcceptanceTimestampOverlay(projection: state.playback))
+        #endif
         .onChange(of: showsOnboarding, initial: true) { _, needsOnboarding in
             if pendingFullscreenOnLaunch == nil { pendingFullscreenOnLaunch = opensFullscreenOnLaunch }
             if pendingFullscreenOnLaunch == true && !needsOnboarding {
@@ -48,9 +53,13 @@ struct PlaybackHomeView: View {
                 await state.appleMusic.sampleForegroundProgress()
             }
         }
-        .fullScreenCover(isPresented: $showsFullscreen) {
-            FullscreenPlaybackView(state: state)
+        .onOpenURL(perform: handleOpenURL)
+        .fullScreenCover(isPresented: $showsFullscreen, onDismiss: { pendingLyricsSearch = false }) {
+            FullscreenPlaybackView(state: state, pendingLyricsSearch: $pendingLyricsSearch)
                 .defaultAppStorage(FullscreenLyricsPreferences.store)
+                #if DEBUG
+                .modifier(AcceptanceTimestampOverlay(projection: state.playback))
+                #endif
         }
         .sheet(isPresented: $showsOfflinePreview) {
             if let offlineTrack {
@@ -58,6 +67,48 @@ struct PlaybackHomeView: View {
             } else {
                 ContentUnavailableView("离线歌词加载失败", systemImage: "music.note")
             }
+        }
+    }
+
+    private func handleOpenURL(_ url: URL) {
+        guard let route = LyrikaURLRoute(url: url) else { return }
+        switch route {
+        case .file:
+            Task { await state.openLyricsFile(url) }
+        case .spotifySDKCallback:
+            state.handleSpotifySDKCallback(url)
+        case .spotifyWebCallback:
+            state.spotifyWeb.handleOpenURL(url)
+        case .fullscreen, .lyricsSearch:
+            pendingFullscreenOnLaunch = false
+            showsOfflinePreview = false
+            pendingLyricsSearch = route == .lyricsSearch
+            showsFullscreen = true
+        case let .reconnect(source):
+            openSourceSettings(source)
+            Task { await reconnect(source) }
+        case .spotifySettings:
+            openSourceSettings(.spotify)
+        }
+    }
+
+    private func openSourceSettings(_ source: LyrikaURLRoute.ReconnectSource) {
+        pendingFullscreenOnLaunch = false
+        showsOfflinePreview = false
+        showsFullscreen = false
+        navigation = [.settings, source == .spotify ? .spotify : .appleMusic]
+    }
+
+    private func reconnect(_ source: LyrikaURLRoute.ReconnectSource) async {
+        await state.startPlayback()
+        switch (source, state.selectedSource) {
+        case (.appleMusic, .appleMusic) where state.appleMusic.isAuthorized:
+            try? await state.resampleCurrentSource()
+        case (.spotify, .spotifyWeb):
+            try? await state.resampleCurrentSource()
+        case (.spotify, .spotifyAppRemote) where state.spotifyQuick.status != .connected:
+            state.spotifyQuick.retry()
+        default: break
         }
     }
 

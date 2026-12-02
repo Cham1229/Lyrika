@@ -8,10 +8,12 @@ struct FullscreenPlaybackView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var lyricSearch: ManualLyricsSearchContext?
+    @Binding private var pendingLyricsSearch: Bool
     private var preferences = FullscreenLyricsPreferences()
 
-    init(state: AppState) {
+    init(state: AppState, pendingLyricsSearch: Binding<Bool> = .constant(false)) {
         self.state = state
+        _pendingLyricsSearch = pendingLyricsSearch
     }
 
     var body: some View {
@@ -65,9 +67,19 @@ struct FullscreenPlaybackView: View {
         .sheet(item: $lyricSearch) { context in
             ManualLyricsSearchView(state: state, context: context)
         }
-        .onChange(of: searchContext?.round) { _, round in
+        .onChange(of: searchContext?.round, initial: true) { _, round in
             if lyricSearch?.round != round { lyricSearch = nil }
+            presentPendingSearch(searchContext)
         }
+        .onChange(of: pendingLyricsSearch) { _, _ in
+            presentPendingSearch(searchContext)
+        }
+    }
+
+    private func presentPendingSearch(_ context: ManualLyricsSearchContext?) {
+        guard pendingLyricsSearch, let context else { return }
+        pendingLyricsSearch = false
+        lyricSearch = context
     }
 
     private var playbackNotice: String? {

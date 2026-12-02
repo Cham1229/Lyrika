@@ -114,6 +114,22 @@ public final class SpotifyAppRemotePlayback {
         }
     }
 
+    public func resample() async throws {
+        guard let connection, let attempt, status == .connected else { throw SpotifyAppRemoteActionError.disconnected }
+        let observation = try await transport.playback()
+        try Task.checkCancellation()
+        guard self.connection == connection, self.attempt == attempt else { throw CancellationError() }
+        await coordinator.receive(observation, from: connection)
+    }
+
+    public func runControl(_ command: SpotifyAppRemoteControl) async throws {
+        guard let connection, await coordinator.connection == connection, status == .connected else {
+            throw SpotifyAppRemoteActionError.disconnected
+        }
+        try Task.checkCancellation()
+        try await transport.control(command)
+    }
+
     private func begin() {
         availability = transport.availability
         guard availability == .available, attempt == nil else { return }

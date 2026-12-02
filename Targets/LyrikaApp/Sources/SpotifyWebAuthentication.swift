@@ -31,6 +31,7 @@ final class SpotifyWebAuthentication: NSObject, ASWebAuthenticationPresentationC
         let id: UUID
         let session: ASWebAuthenticationSession
         let window: UIWindow
+        let state: String
         let result: CheckedContinuation<URL, Error>
     }
 
@@ -38,6 +39,8 @@ final class SpotifyWebAuthentication: NSObject, ASWebAuthenticationPresentationC
 
     func open(_ url: URL) async throws -> URL {
         guard active == nil else { throw SpotifyWebError.authorizationInProgress }
+        guard let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "state" })?.value else { throw SpotifyWebError.authorizationUnavailable }
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
@@ -61,7 +64,7 @@ final class SpotifyWebAuthentication: NSObject, ASWebAuthenticationPresentationC
                     }
                 }
                 session.presentationContextProvider = self
-                active = Attempt(id: id, session: session, window: window, result: result)
+                active = Attempt(id: id, session: session, window: window, state: state, result: result)
                 if !session.start() {
                     complete(id, with: .failure(SpotifyWebError.authorizationUnavailable))
                 }
@@ -69,6 +72,19 @@ final class SpotifyWebAuthentication: NSObject, ASWebAuthenticationPresentationC
         } onCancel: {
             Task { @MainActor in self.cancel(id) }
         }
+    }
+
+    // ASWebAuthenticationSession normally consumes the callback directly. Accept a URL delivered
+    // to the scene only for the matching in-flight attempt, then let SpotifyWebSession validate it.
+    func handleOpenURL(_ url: URL) {
+        guard let attempt = active,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.fragment == nil,
+              parts.queryItems?.filter({ $0.name == "state" }) == [URLQueryItem(name: "state", value: attempt.state)]
+        else { return }
+        parts.query = nil
+        guard parts.url?.absoluteString == SpotifyWebSession.redirectURI else { return }
+        complete(attempt.id, with: .success(url))
+        attempt.session.cancel()
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

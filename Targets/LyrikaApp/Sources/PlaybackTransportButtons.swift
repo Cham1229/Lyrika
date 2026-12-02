@@ -52,7 +52,7 @@ struct PlaybackControls: View {
 
     var body: some View {
         let playback = state.playback
-        if let sample = playback.playback, let track = state.displayedTrack {
+        if let sample = playback.playback, let round = playback.round, state.displayedTrack != nil {
             switch state.selectedSource {
             case .appleMusic:
                 let player = state.appleMusic
@@ -61,13 +61,7 @@ struct PlaybackControls: View {
                     canToggle: sample.status == .playing || sample.status == .paused,
                     isBusy: player.runningCommand, prominent: prominent
                 ) { command in
-                    Task {
-                        switch command {
-                        case .previous: await player.run(.previous, for: track)
-                        case .toggle: await player.run(.togglePlayback, for: track)
-                        case .next: await player.run(.next, for: track)
-                        }
-                    }
+                    Task { await state.runMusicAction(command.buttonAction, for: round) }
                 }
             case .spotifyWeb:
                 let player = state.spotifyWeb
@@ -75,19 +69,23 @@ struct PlaybackControls: View {
                     isPlaying: sample.isPlaying,
                     isBusy: player.isSendingControl || player.requiresPremium, prominent: prominent
                 ) { command in
-                    Task {
-                        switch command {
-                        case .previous: await player.control(.previous, track: track)
-                        case .toggle: await player.control(sample.isPlaying ? .pause : .play, track: track)
-                        case .next: await player.control(.next, track: track)
-                        }
-                    }
+                    Task { await state.runMusicAction(command.buttonAction, for: round) }
                 }
             case .spotifyAppRemote:
                 PlaybackTransportButtons(isPlaying: sample.isPlaying, prominent: prominent, command: nil)
             }
         } else {
             PlaybackTransportButtons(isPlaying: false, prominent: prominent, command: nil)
+        }
+    }
+}
+
+private extension PlaybackTransportButtons.Command {
+    var buttonAction: ButtonAction {
+        switch self {
+        case .previous: .prev
+        case .toggle: .playPause
+        case .next: .next
         }
     }
 }

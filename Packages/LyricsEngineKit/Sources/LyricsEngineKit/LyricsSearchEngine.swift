@@ -11,6 +11,12 @@ public struct ManualLyricsCandidate: Identifiable, Hashable, Sendable {
 
 /// Runs online searches and retains source health across playback rounds.
 public actor LyricsSearchEngine {
+    struct Diagnostic: Sendable {
+        let kind: PlaybackTimingEvent.Kind
+        let provider: LyricProviderID
+        let outcome: String
+    }
+
     private let providers: [any LyricsProviderProtocol]
     private let repository: ConfigRepository
     private let now: @Sendable () -> Date
@@ -35,6 +41,15 @@ public actor LyricsSearchEngine {
         _ track: MusicTrack, fuzzyMatch: Bool = false,
         customHTTPProvider: CustomHTTPProvider? = nil,
         onlineRequestStarted: @Sendable () async -> Void = {}
+    ) async -> LyricPresentation {
+        await lookup(track, fuzzyMatch: fuzzyMatch, customHTTPProvider: customHTTPProvider,
+                     onlineRequestStarted: onlineRequestStarted, diagnostic: { _ in })
+    }
+
+    func lookup(
+        _ track: MusicTrack, fuzzyMatch: Bool,
+        customHTTPProvider: CustomHTTPProvider?, onlineRequestStarted: @Sendable () async -> Void,
+        diagnostic: @Sendable (Diagnostic) -> Void
     ) async -> LyricPresentation {
         guard !Task.isCancelled else { return .noMatch }
         // Failure history belongs to the endpoint and credentials that produced it.
@@ -103,6 +118,7 @@ public actor LyricsSearchEngine {
             case let .match(id, match):
                 guard let source = active[id] else { continue }
                 let timed = match.lyrics.isSynced
+                diagnostic(Diagnostic(kind: .providerResult, provider: id, outcome: timed ? "timeline" : "plain"))
                 if best.map({ match.outranks($0) }) ?? true { best = match }
                 if timed && (match.direct
                     || (graceTimer == nil && match.canAdoptImmediately(config.orchestration))) {
@@ -117,13 +133,22 @@ public actor LyricsSearchEngine {
             case let .finished(id, outcome):
                 guard let source = active.removeValue(forKey: id) else { continue }
                 source.cancel()
-                breakers[id]?.end(source.permit, outcome: outcome, at: now(), policy: config.circuitBreaker)
+                let opened = breakers[id]?.end(source.permit, outcome: outcome, at: now(), policy: config.circuitBreaker) == true
+                let status: String
                 switch outcome {
-                case .healthy: anyHealthy = true
-                case .instrumental: instrumental = true
-                case .failed: anyFailure = true
-                case .cancelled: break
+                case .healthy:
+                    anyHealthy = true
+                    status = "finished"
+                case .instrumental:
+                    instrumental = true
+                    status = "instrumental"
+                case .failed:
+                    anyFailure = true
+                    status = "failed"
+                case .cancelled: status = "cancelled"
                 }
+                diagnostic(Diagnostic(kind: .providerResult, provider: id, outcome: status))
+                if opened { diagnostic(Diagnostic(kind: .providerCircuitOpen, provider: id, outcome: status)) }
                 if active.isEmpty { break eventLoop }
             case .deadline:
                 anyFailure = true

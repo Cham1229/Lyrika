@@ -7,12 +7,14 @@ import Observation
 @Observable
 final class SpotifyWebPlayback {
     private let coordinator: PlaybackCoordinator
+    private let authorizationReturned: @MainActor () -> Void
     private let session: SpotifyWebSession
     private let api: SpotifyWebAPI
     private let poller: SpotifyWebPoller
     private let authentication = SpotifyWebAuthentication()
     private var observationID: UUID?
-    private var isForeground = true
+    private var isForeground = false
+    private var retryAfterUptime: TimeInterval = 0
     private var pollIssue: SpotifyWebError?
     private var controlIssue: String?
 
@@ -27,8 +29,9 @@ final class SpotifyWebPlayback {
             ?? (requiresPremium ? "Spotify 播控需要 Premium，仍会同步当前播放。" : nil)
     }
 
-    init(coordinator: PlaybackCoordinator) {
+    init(coordinator: PlaybackCoordinator, authorizationReturned: @escaping @MainActor () -> Void = {}) {
         self.coordinator = coordinator
+        self.authorizationReturned = authorizationReturned
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
@@ -54,6 +57,8 @@ final class SpotifyWebPlayback {
                 await self?.isForeground ?? false
             }, report: { [weak self] problem in
                 await self?.report(problem, for: id)
+            }, reportRateLimit: { [weak self] delay in
+                await self?.reportRateLimit(delay, for: id)
             })
         }
     }
@@ -76,8 +81,10 @@ final class SpotifyWebPlayback {
         settingsMessage = nil
         defer { isAuthorizing = false }
         do {
-            try await session.authorize(clientID: clientID, proof: .make()) { [authentication] url in
-                try await authentication.open(url)
+            try await session.authorize(clientID: clientID, proof: .make()) { [authentication, authorizationReturned] url in
+                let callback = try await authentication.open(url)
+                await authorizationReturned()
+                return callback
             }
             self.clientID = try await session.clientID
             requiresPremium = false
@@ -87,6 +94,32 @@ final class SpotifyWebPlayback {
         } catch {
             settingsMessage = Self.message(for: error)
             return false
+        }
+    }
+
+    func handleOpenURL(_ url: URL) {
+        authentication.handleOpenURL(url)
+    }
+
+    func resample() async throws {
+        let connection = await coordinator.connection
+        guard connection.source == .spotifyWeb, let id = observationID else { throw CancellationError() }
+        try checkRateLimit()
+        do {
+            let observation = try await api.playback()
+            try Task.checkCancellation()
+            guard observationID == id else { throw CancellationError() }
+            report(nil, for: id)
+            await coordinator.receive(observation, from: connection)
+        } catch {
+            if let problem = error as? SpotifyWebError {
+                if case let .rateLimited(delay) = problem {
+                    reportRateLimit(delay, for: id)
+                } else {
+                    report(problem, for: id)
+                }
+            }
+            throw error
         }
     }
 
@@ -104,19 +137,29 @@ final class SpotifyWebPlayback {
     }
 
     func control(_ command: SpotifyWebControl, track: MusicTrack) async {
-        guard !isSendingControl, !requiresPremium, let id = observationID else { return }
+        guard !requiresPremium else { return }
+        try? await runControl(command, track: track)
+    }
+
+    func runControl(_ command: SpotifyWebControl, track: MusicTrack) async throws {
+        guard !isSendingControl, let id = observationID else { throw CancellationError() }
         isSendingControl = true
         controlIssue = nil
         defer { isSendingControl = false }
-        guard await isCurrent(track, observationID: id) else { return }
+        guard await isCurrent(track, observationID: id) else { throw CancellationError() }
+        try checkRateLimit()
         do {
             try await api.control(command)
-        } catch SpotifyWebError.premiumRequired {
-            guard observationID == id, !Task.isCancelled else { return }
-            requiresPremium = true
+            if observationID == id { requiresPremium = false }
         } catch {
-            guard observationID == id, !Task.isCancelled, !(error is CancellationError) else { return }
-            controlIssue = Self.message(for: error)
+            if observationID == id, !Task.isCancelled, !(error is CancellationError) {
+                switch error as? SpotifyWebError {
+                case .premiumRequired: requiresPremium = true
+                case let .rateLimited(delay): reportRateLimit(delay, for: id)
+                default: controlIssue = Self.message(for: error)
+                }
+            }
+            throw error
         }
     }
 
@@ -169,6 +212,16 @@ final class SpotifyWebPlayback {
             clientID = nil
             requiresPremium = false
         }
+    }
+
+    private func checkRateLimit() throws {
+        let remaining = retryAfterUptime - ProcessInfo.processInfo.systemUptime
+        if remaining > 0 { throw SpotifyWebError.rateLimited(remaining) }
+    }
+
+    private func reportRateLimit(_ delay: TimeInterval, for id: UUID) {
+        guard observationID == id else { return }
+        retryAfterUptime = max(retryAfterUptime, ProcessInfo.processInfo.systemUptime + delay)
     }
 }
 
