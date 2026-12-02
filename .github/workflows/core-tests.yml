@@ -1,0 +1,21 @@
+name: Swift Core Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test LyricsEngineKit
+        run: |
+          swift --version
+          swift test --package-path Packages/LyricsEngineKit
+      - name: Test shared playback snapshots
+        run: swift test --package-path Packages/LyrikaPlatformKit
