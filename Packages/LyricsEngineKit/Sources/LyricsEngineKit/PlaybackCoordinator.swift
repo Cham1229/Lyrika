@@ -239,7 +239,7 @@ public actor PlaybackCoordinator {
                 let round = PlaybackRound(
                     generation: playbackGeneration, trackKey: track.dedupKey, connectionID: connection.id
                 )
-                emit(.trackConfirmed, for: round, at: observedAt)
+                emit(.trackConfirmed, for: round)
                 clearLyrics(withdrawal: projection.round == nil ? nil : round)
                 projection.round = round
                 projection.playback = sample

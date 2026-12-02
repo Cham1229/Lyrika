@@ -369,6 +369,52 @@ final class ManualLyricsPlaybackTests: XCTestCase {
         XCTAssertEqual(projection.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "Chosen version")
     }
 
+    func testLocalAndCachedLyricsAreReadyWithin50MillisecondsOfConfirmation() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let verses = (1...59).map { "[00:\(String(format: "%02d", $0)).00]Verse \($0)" }
+        let remainingLyrics = verses.joined(separator: "\n")
+        let cached = LyricPresentation.timeline(LRCParser.parse(
+            "[00:00.00]Opening\n[00:00.50]Cached line\n" + remainingLyrics
+        ))
+        let first = PlaybackCoordinator(lookup: { _, _ in cached }, lyricsDirectory: directory)
+        _ = try await play("Cached", in: first)
+        try await waitForLyrics(cached, in: first)
+        let localRound = try await play("Local", in: first, at: 2)
+        let local = Data(("[00:00.00]Opening\n[00:00.50]Local line\n" + remainingLyrics).utf8)
+        try await first.importLocalLyrics(local, named: "Timed.lrc", for: localRound)
+
+        let (events, recorder) = AsyncStream<(PlaybackTimingEvent, ContinuousClock.Instant)>.makeStream()
+        let offline = PlaybackCoordinator(lookup: { _, _ in
+            XCTFail("Both tracks should resolve offline")
+            return .failed
+        }, lyricsDirectory: directory, log: { event in
+            recorder.yield((event, ContinuousClock().now))
+        })
+        let localReplay = try await play("Local", in: offline)
+        let localProjection = await offline.projection
+        XCTAssertEqual(localProjection.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "Local line")
+        let cachedReplay = try await play("Cached", in: offline, at: 2)
+        let cachedProjection = await offline.projection
+        XCTAssertEqual(cachedProjection.currentLine(at: Date(timeIntervalSince1970: 2))?.text, "Cached line")
+        recorder.finish()
+
+        var confirmations: [UInt64: ContinuousClock.Instant] = [:]
+        var lookupTimes: [UInt64: Duration] = [:]
+        for await (event, instant) in events {
+            if event.kind == .trackConfirmed {
+                confirmations[event.generation] = instant
+            } else if event.kind == .timelineReady, let start = confirmations[event.generation] {
+                lookupTimes[event.generation] = start.duration(to: instant)
+            }
+        }
+        for (label, round) in [("Local LRC", localReplay), ("Automatic cache", cachedReplay)] {
+            let elapsed = try XCTUnwrap(lookupTimes[round.generation], "\(label) must publish a timeline")
+            print("\(label), confirmation to timeline: \(elapsed)")
+            XCTAssertLessThan(elapsed, .milliseconds(50), label)
+        }
+    }
+
     func testManualLyricsWinOverAnAutomaticResultForTheSameRound() async throws {
         let coordinator = PlaybackCoordinator()
         let round = try await play("A", in: coordinator)

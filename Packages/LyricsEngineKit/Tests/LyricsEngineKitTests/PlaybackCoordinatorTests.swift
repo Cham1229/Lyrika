@@ -190,7 +190,8 @@ final class PlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(trace.map(\.kind), [
             .trackConfirmed, .lyricsWithdrawn, .lookupStarted, .onlineLookupStarted, .timelineReady, .fullscreenRendered
         ])
-        XCTAssertEqual(trace.map(\.timestampMilliseconds), [100_000, 100_125, 100_125, 100_125, 100_125, 100_375])
+        // The player sampled B 125 ms before Lyrika confirmed it. That delay is outside the lookup budget.
+        XCTAssertEqual(trace.map(\.timestampMilliseconds), [100_125, 100_125, 100_125, 100_125, 100_125, 100_375])
     }
 
     func testPlainLyricsAreAvailableWithoutProgressAndDoNotReportTimedRendering() async throws {

@@ -6,6 +6,65 @@ import FoundationNetworking
 #endif
 
 final class LyricsSearchTests: XCTestCase {
+    func testTrackChangeWithdrawsLyricsAndStartsOnlineRequestWithin500Milliseconds() async throws {
+        enum Mark: Hashable { case confirmed, withdrawn, requested }
+        let clock = ContinuousClock()
+        let (marks, recorder) = AsyncStream<(Mark, ContinuousClock.Instant)>.makeStream()
+        let (pendingResponse, releaseResponse) = AsyncStream<Void>.makeStream()
+        defer { releaseResponse.finish() }
+        let requestStarted = expectation(description: "The HTTP transport received the new track request")
+        let nextTrack = MusicTrack(
+            platform: .appleMusic, stableKey: PlatformTrackKey(platform: .appleMusic, rawID: "song:2"),
+            ephemeralID: "2", title: "Second", artist: "Artist", duration: 180
+        )
+        let transport = FakeHTTP { request in
+            let url = try XCTUnwrap(request.url)
+            let title = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "track_name" })?.value)
+            if title == nextTrack.title {
+                recorder.yield((.requested, clock.now))
+                requestStarted.fulfill()
+                for await _ in pendingResponse {}
+            }
+            let json = #"{"id":1,"trackName":"\#(title)","artistName":"Artist","duration":180,"syncedLyrics":"[00:01.00]\#(title) line"}"#
+            return (Data(json.utf8), try response(request, status: 200))
+        }
+        let engine = LyricsSearchEngine(
+            providers: [LRCLIBProvider(httpClient: transport)], repository: try temporaryRepository()
+        )
+        let coordinator = PlaybackCoordinator(searchEngine: engine, log: { event in
+            guard event.trackKey == nextTrack.dedupKey else { return }
+            switch event.kind {
+            case .trackConfirmed: recorder.yield((.confirmed, clock.now))
+            case .lyricsWithdrawn: recorder.yield((.withdrawn, clock.now))
+            default: break
+            }
+        })
+        let initial = await play(coordinator, id: "1", title: "First")
+        XCTAssertEqual(initial.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "First line")
+
+        let nextSample = PlaybackState(
+            status: .playing, rawPosition: .nan, observedAt: Date(timeIntervalSince1970: 2), source: .musicKitQueue
+        )
+        await coordinator.receive(.track(nextTrack, nextSample), from: coordinator.connection)
+        await fulfillment(of: [requestStarted], timeout: 2)
+        let loading = await coordinator.projection
+        XCTAssertEqual(loading.track, nextTrack)
+        XCTAssertEqual(loading.lyrics, .loading)
+        XCTAssertNil(loading.currentLine(at: Date(timeIntervalSince1970: 2)))
+
+        recorder.finish()
+        var recorded: [Mark: ContinuousClock.Instant] = [:]
+        for await (mark, instant) in marks { recorded[mark] = instant }
+        let confirmed = try XCTUnwrap(recorded[.confirmed])
+        let withdrawalTime = confirmed.duration(to: try XCTUnwrap(recorded[.withdrawn]))
+        let requestTime = confirmed.duration(to: try XCTUnwrap(recorded[.requested]))
+        XCTAssertLessThan(withdrawalTime, .milliseconds(500))
+        XCTAssertGreaterThanOrEqual(requestTime, withdrawalTime)
+        XCTAssertLessThan(requestTime, .milliseconds(500))
+        print("Confirmation to old lyrics withdrawn: \(withdrawalTime); to HTTP transport: \(requestTime)")
+    }
+
     func testConfirmedTrackSearchesBothNamesAndDisplaysTheMatchingTimeline() async throws {
         let source = FakeSource(id: .lrclib) { query, _, _ in
             switch query.title {
