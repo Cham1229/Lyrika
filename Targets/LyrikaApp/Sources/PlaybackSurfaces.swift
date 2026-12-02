@@ -17,9 +17,9 @@ final class PlaybackSurfaces {
 
     init(state: AppState) {
         self.state = state
-        let liveActivity = LyricsLiveActivityService(coordinator: state.coordinator) { [weak state] projection, detail in
+        let liveActivity = LyricsLiveActivityService(coordinator: state.coordinator) { [weak state] event, projection, detail in
             state?.acceptanceLogger.record(
-                "la_update_submitted", source: state?.selectedSource, projection: projection, detail: ["activity": detail]
+                event, source: state?.selectedSource, projection: projection, detail: ["activity": detail]
             )
         }
         self.liveActivity = liveActivity
@@ -88,7 +88,7 @@ final class PlaybackSurfaces {
             do {
                 try await state.resampleCurrentSource()
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, (error as? URLError)?.code != .callIsActive else { return }
                 let problem = error as NSError
                 state.acceptanceLogger.record(
                     "source_resample_failed", source: state.selectedSource,

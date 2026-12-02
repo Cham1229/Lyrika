@@ -206,7 +206,14 @@ extension AppState {
         try await actions.run { [self] in
             switch command {
             case .widgetRefresh, .music(.refresh, fromLiveActivity: false):
-                let projection = try await resample()
+                var projection = try await resample()
+                guard projection.phase != .coldSyncing else { throw PlaybackIntentError.unavailablePlayback }
+                if let round = projection.round, projection.lyrics == .loading {
+                    guard let completed = try await coordinator.waitForLyrics(in: round, timeout: .seconds(3)) else {
+                        throw PlaybackIntentError.lyricsRefreshIncomplete
+                    }
+                    projection = completed
+                }
                 try await snapshotPublication.refreshWidget(using: projection)
             case let .liveActivityRefresh(show, forceRestart):
                 try await refreshLiveActivityFromIntent(show: show, forceRestart: forceRestart)
@@ -241,6 +248,24 @@ extension AppState {
     func handleSpotifySDKCallback(_ url: URL) {
         if spotifyQuick.handleOpenURL(url) {
             acceptanceLogger.record("auth_return", source: .spotifyAppRemote)
+        }
+    }
+
+    func handleSpotifyWebCallback(_ url: URL) {
+        spotifyWeb.handleOpenURL(url)
+    }
+
+    func reconnectFromLink(_ source: LyrikaURLRoute.ReconnectSource) async {
+        try? await actions.run { [self] in
+            await startPlayback()
+            try Task.checkCancellation()
+            switch (source, selectedSource) {
+            case (.appleMusic, .appleMusic) where appleMusic.isAuthorized, (.spotify, .spotifyWeb):
+                _ = try await resample()
+            case (.spotify, .spotifyAppRemote) where spotifyQuick.status != .connected:
+                spotifyQuick.retry()
+            default: break
+            }
         }
     }
 

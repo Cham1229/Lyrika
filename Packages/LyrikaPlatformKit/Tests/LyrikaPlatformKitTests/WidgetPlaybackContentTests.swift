@@ -5,6 +5,39 @@ import LyrikaSnapshotWriter
 import XCTest
 
 final class WidgetPlaybackContentTests: XCTestCase {
+    func testPlayingTimelineFollowsTimedClipAndStopsPredictingAfterTheConfirmedWindow() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date(timeIntervalSince1970: 1_000)
+        let coordinator = PlaybackCoordinator(globalDelayMS: 250)
+        await coordinator.receive(.track(track("Timed track"), .init(
+            status: .playing, rawPosition: 2, playbackRate: 2, observedAt: now, source: .musicKitState
+        )), from: coordinator.connection)
+        let projection = await coordinator.projection
+        let round = try XCTUnwrap(projection.round)
+        try await coordinator.setTrackOffset(0.25, for: round)
+        await coordinator.applyLyrics(.timeline(Lyrics(lines: [
+            .init(index: 0, startTime: 3.5, text: "First", translations: ["default": "第一句"]),
+            .init(index: 1, startTime: 4, text: "Provider credit", isFilteredOut: true),
+            .init(index: 2, startTime: 7.5, text: "Second"),
+            .init(index: 3, startTime: 100, text: "Outside prediction window")
+        ], lrcOffsetMS: 500)), for: round)
+        try await CurrentPlaybackSnapshotWriter(directory: directory).publish(await coordinator.projection)
+        let snapshot = try CurrentPlaybackSnapshotReader(directory: directory).read()
+        let timeline = WidgetPlaybackContent.timeline(snapshot: snapshot, startingAt: now, lyricRows: 1, showsTranslation: true)
+        XCTAssertEqual(timeline.entries.map(\.date), [now, now + 0.25, now + 2.25])
+        XCTAssertEqual(timeline.entries.map(\.content.lyrics), [
+            .waitingForLyrics, .lines([.init(text: "First", translation: "第一句")]),
+            .lines([.init(text: "Second", translation: nil)])
+        ])
+        XCTAssertEqual(timeline.reloadAfter, now + 30)
+
+        let stale = WidgetPlaybackContent.timeline(snapshot: snapshot, startingAt: now + 60, lyricRows: 1, showsTranslation: true)
+        XCTAssertEqual(stale.entries.count, 1)
+        XCTAssertEqual(stale.entries.first?.content.lyrics, .lines([.init(text: "Second", translation: nil)]))
+        XCTAssertNil(stale.reloadAfter)
+    }
+
     func testPlainLyricsKeepTrackVisibleWithNoSynchronizedLyricsStatus() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

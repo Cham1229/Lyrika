@@ -26,23 +26,41 @@ struct LyrikaTimelineProvider<Intent: WidgetConfigurationIntent>: AppIntentTimel
     }
 
     func placeholder(in context: Context) -> LyrikaWidgetEntry {
-        entry(snapshot: nil, at: .now, options: .init(), family: context.family)
+        let date = Date()
+        let content = WidgetPlaybackContent(snapshot: nil, at: date, lyricRows: rows(for: context.family), showsTranslation: false)
+        return entry(content: content, at: date, options: .init())
     }
 
     func snapshot(for configuration: Intent, in context: Context) async -> LyrikaWidgetEntry {
-        currentEntry(options: configuration[keyPath: options], family: context.family)
+        let date = Date()
+        let options = configuration[keyPath: options]
+        let content = WidgetPlaybackContent(
+            snapshot: readSnapshot(at: date), at: date, lyricRows: rows(for: context.family),
+            showsTranslation: options.showsTranslation
+        )
+        return entry(content: content, at: date, options: options)
     }
 
     func timeline(for configuration: Intent, in context: Context) async -> Timeline<LyrikaWidgetEntry> {
-        let entry = currentEntry(options: configuration[keyPath: options], family: context.family)
-        // The app requests reloads after publishing changes. Retry an unavailable read at low frequency.
-        let policy: TimelineReloadPolicy = entry.content.lyrics == .noSnapshot
-            ? .after(entry.date.addingTimeInterval(15 * 60)) : .never
-        return Timeline(entries: [entry], policy: policy)
+        let date = Date()
+        let options = configuration[keyPath: options]
+        let timeline = WidgetPlaybackContent.timeline(
+            snapshot: readSnapshot(at: date), startingAt: date, lyricRows: rows(for: context.family),
+            showsTranslation: options.showsTranslation
+        )
+        let entries = timeline.entries.map { entry(content: $0.content, at: $0.date, options: options) }
+        let policy: TimelineReloadPolicy
+        if let reloadAfter = timeline.reloadAfter {
+            policy = .after(reloadAfter)
+        } else if entries.first?.content.lyrics == .noSnapshot {
+            policy = .after(date.addingTimeInterval(15 * 60))
+        } else {
+            policy = .never
+        }
+        return Timeline(entries: entries, policy: policy)
     }
 
-    private func currentEntry(options: LyrikaWidgetOptions, family: WidgetFamily) -> LyrikaWidgetEntry {
-        let date = Date()
+    private func readSnapshot(at date: Date) -> CurrentPlaybackSnapshot? {
         let snapshot: CurrentPlaybackSnapshot?
         if let revision = configRepository?.snapshot().configRevision {
             logger.info("event=config_read revision=\(revision)")
@@ -60,23 +78,20 @@ struct LyrikaTimelineProvider<Intent: WidgetConfigurationIntent>: AppIntentTimel
             logger.error("event=snapshot_read_failed domain=\(problem.domain, privacy: .public) code=\(problem.code)")
             snapshot = nil
         }
-        return entry(snapshot: snapshot, at: date, options: options, family: family)
+        return snapshot
     }
 
-    private func entry(
-        snapshot: CurrentPlaybackSnapshot?, at date: Date, options: LyrikaWidgetOptions, family: WidgetFamily
-    ) -> LyrikaWidgetEntry {
-        let lyricRows: Int
+    private func rows(for family: WidgetFamily) -> Int {
         switch family {
-        case .systemSmall: lyricRows = 1
-        case .systemMedium: lyricRows = 3
-        case .systemLarge: lyricRows = 6
-        case .systemExtraLarge: lyricRows = 8
-        default: lyricRows = 1
+        case .systemSmall: 1
+        case .systemMedium: 3
+        case .systemLarge: 6
+        case .systemExtraLarge: 8
+        default: 1
         }
-        let content = WidgetPlaybackContent(
-            snapshot: snapshot, at: date, lyricRows: lyricRows, showsTranslation: options.showsTranslation
-        )
+    }
+
+    private func entry(content: WidgetPlaybackContent, at date: Date, options: LyrikaWidgetOptions) -> LyrikaWidgetEntry {
         let defaults = AppGroupResolver.current.groupID.flatMap { UserDefaults(suiteName: $0) }
         let showsPremiumNotice = content.track?.platform == .spotify
             && defaults?.bool(forKey: "lyrika.v1.widget.showNotPremiumToast") == true

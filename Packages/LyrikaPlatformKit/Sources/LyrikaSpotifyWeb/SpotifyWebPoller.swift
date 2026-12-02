@@ -37,6 +37,9 @@ public struct SpotifyWebPoller: Sendable {
                     delay = await isForeground() ? foregroundInterval(for: sample) : 15
                 } catch is CancellationError {
                     return
+                } catch let error as URLError where error.code == .callIsActive {
+                    // Let the phone call own the connection. Keep the last confirmed playback state.
+                    delay = 15
                 } catch {
                     guard !Task.isCancelled else { return }
                     let problem = error as? SpotifyWebError ?? .networkUnavailable

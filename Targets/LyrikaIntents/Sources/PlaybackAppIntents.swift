@@ -121,7 +121,8 @@ struct ShowFloatingLyricsIntent: AppIntent {
     }
 }
 
-struct HadShowFloatingLyricsIntent: AppIntent {
+// Keep this state query in the app process while Shortcuts stays onscreen.
+struct HadShowFloatingLyricsIntent: ForegroundContinuableIntent {
     static let title: LocalizedStringResource = "检查悬浮歌词是否开启"
     static let openAppWhenRun = false
 
@@ -176,7 +177,7 @@ private enum IntentExecution {
 }
 
 enum PlaybackIntentError: LocalizedError {
-    case requiresApp, unavailableLiveActivity, unavailableFloatingLyrics, unavailablePlayback
+    case requiresApp, unavailableLiveActivity, unavailableFloatingLyrics, unavailablePlayback, lyricsRefreshIncomplete
 
     var errorDescription: String? {
         switch self {
@@ -184,6 +185,7 @@ enum PlaybackIntentError: LocalizedError {
         case .unavailableLiveActivity: "实时歌词服务暂不可用。"
         case .unavailableFloatingLyrics: "悬浮歌词服务暂不可用。"
         case .unavailablePlayback: "当前音源无法执行播放操作。"
+        case .lyricsRefreshIncomplete: "当前歌曲的歌词尚未同步完成，请稍后刷新。"
         }
     }
 }

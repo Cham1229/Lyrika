@@ -5,6 +5,67 @@ import LyrikaPlatformKit
 import LyrikaSnapshotWriter
 
 final class CurrentPlaybackSnapshotTests: XCTestCase {
+    func testEquivalentPlaybackSamplesRefreshTheSnapshotAtABoundedRate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PlaybackCoordinator()
+        let connection = await coordinator.connection
+        let writer = CurrentPlaybackSnapshotWriter(directory: directory)
+        let track = MusicTrack(platform: .appleMusic, ephemeralID: "a", title: "A", artist: "Artist")
+        let now = Date(timeIntervalSince1970: 500)
+
+        for seconds in [0.0, 0.25, 2.0] {
+            let playback = PlaybackState(
+                status: .playing, rawPosition: seconds, observedAt: now + seconds, source: .musicKitState
+            )
+            await coordinator.receive(.track(track, playback), from: connection)
+            let written = try await writer.publish(await coordinator.projection)
+            XCTAssertEqual(written == nil, seconds == 0.25)
+        }
+    }
+
+    func testLiveActivityArtworkMatchesThePlaybackRoundAfterRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = CurrentPlaybackSnapshotReader(directory: directory)
+        let planner = LyricWindowPlanner()
+        let now = Date(timeIntervalSince1970: 500)
+        let artworkURL = try XCTUnwrap(URL(string: "https://example.com/cover.jpg"))
+        let track = MusicTrack(
+            platform: .appleMusic, ephemeralID: "a", title: "A", artist: "Artist", artworkURL: artworkURL
+        )
+        let sample = PlaybackState(status: .playing, rawPosition: 1, observedAt: now, source: .musicKitState)
+        let first = PlaybackCoordinator()
+        await first.receive(.track(track, sample), from: first.connection)
+        let firstProjection = await first.projection
+        try await CurrentPlaybackSnapshotWriter(directory: directory).publish(firstProjection)
+        let firstActivity = try XCTUnwrap(planner.plan(firstProjection, at: now))
+
+        let relaunched = PlaybackCoordinator()
+        await relaunched.receive(.track(track, sample), from: relaunched.connection)
+        let currentProjection = await relaunched.projection
+        let newActivity = try XCTUnwrap(planner.plan(currentProjection, at: now))
+        let round = try XCTUnwrap(currentProjection.round)
+        let writer = CurrentPlaybackSnapshotWriter(directory: directory)
+        try await writer.publish(currentProjection)
+        let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        try await writer.publishArtwork(jpeg, for: round, source: artworkURL)
+
+        let snapshot = try XCTUnwrap(reader.read())
+        XCTAssertEqual(firstActivity.generation, newActivity.generation)
+        XCTAssertGreaterThan(snapshot.playbackGeneration, newActivity.generation)
+        XCTAssertTrue(snapshot.matchesPlaybackRound(of: newActivity))
+        XCTAssertFalse(snapshot.matchesPlaybackRound(of: firstActivity))
+        let originalArtworkID = try XCTUnwrap(snapshot.artworkID)
+        XCTAssertEqual(snapshot.artworkJPEG, jpeg)
+        let updatedJPEG = Data([0xff, 0xd8, 0, 0xff, 0xd9])
+        try await writer.publishArtwork(updatedJPEG, for: round, source: artworkURL)
+        let artworkUpdate = try XCTUnwrap(reader.read())
+        XCTAssertTrue(artworkUpdate.matchesPlaybackRound(of: newActivity))
+        XCTAssertNotEqual(artworkUpdate.artworkID, originalArtworkID)
+        XCTAssertEqual(artworkUpdate.artworkJPEG, updatedJPEG)
+    }
+
     func testAppPlaybackProjectionBecomesAReadableWidgetSnapshot() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

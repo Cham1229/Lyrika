@@ -29,6 +29,7 @@ public enum PlaybackObservation: Sendable {
 }
 
 public struct PlaybackRound: Hashable, Sendable {
+    public let id = UUID()
     public let generation: UInt64
     public let trackKey: String
     fileprivate let connectionID: UUID
@@ -177,6 +178,33 @@ public actor PlaybackCoordinator {
         subscribers[id] = continuation
         continuation.yield(projection)
         return stream
+    }
+
+    /// Waits for lyric selection started by a playback sample, within the caller's budget.
+    /// A track or source change invalidates the request.
+    public func waitForLyrics(in round: PlaybackRound, timeout: Duration) async throws -> PlaybackProjection? {
+        try Task.checkCancellation()
+        guard projection.round == round else { return nil }
+        guard projection.lyrics == .loading else { return projection }
+        let updates = projections()
+        let ready = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await update in updates {
+                    guard update.round == round else { return false }
+                    if update.lyrics != .loading { return true }
+                }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return false
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? false
+        }
+        try Task.checkCancellation()
+        guard ready, projection.round == round, projection.lyrics != .loading else { return nil }
+        return projection
     }
 
     /// Replaces the connection even when reopening the same transport. A stream adapter

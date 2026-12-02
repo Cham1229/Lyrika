@@ -81,7 +81,7 @@ struct PlaybackHomeView: View {
         case .spotifySDKCallback:
             state.handleSpotifySDKCallback(url)
         case .spotifyWebCallback:
-            state.spotifyWeb.handleOpenURL(url)
+            state.handleSpotifyWebCallback(url)
         case .fullscreen, .lyricsSearch:
             pendingFullscreenOnLaunch = false
             showsOfflinePreview = false
@@ -89,7 +89,7 @@ struct PlaybackHomeView: View {
             showsFullscreen = true
         case let .reconnect(source):
             openSourceSettings(source)
-            Task { await reconnect(source) }
+            Task { await state.reconnectFromLink(source) }
         case .spotifySettings:
             openSourceSettings(.spotify)
         }
@@ -102,18 +102,6 @@ struct PlaybackHomeView: View {
         navigation = [.settings, source == .spotify ? .spotify : .appleMusic]
     }
 
-    private func reconnect(_ source: LyrikaURLRoute.ReconnectSource) async {
-        await state.startPlayback()
-        switch (source, state.selectedSource) {
-        case (.appleMusic, .appleMusic) where state.appleMusic.isAuthorized:
-            try? await state.resampleCurrentSource()
-        case (.spotify, .spotifyWeb):
-            try? await state.resampleCurrentSource()
-        case (.spotify, .spotifyAppRemote) where state.spotifyQuick.status != .connected:
-            state.spotifyQuick.retry()
-        default: break
-        }
-    }
 
     private var playbackNavigation: some View {
         NavigationStack(path: $navigation) {

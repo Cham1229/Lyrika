@@ -12,11 +12,21 @@ public struct CurrentPlaybackSnapshot: Sendable {
 
     public var id: UUID { record.id }
     public var playbackGeneration: UInt64 { record.playbackGeneration }
+    public var artworkID: UUID? { record.artworkID }
     public var phase: PlaybackProjection.Phase { record.phase }
     public var track: MusicTrack? { record.track }
     public var playback: PlaybackState? { record.playback }
     public var lyrics: LyricPresentation { record.lyrics }
     public var isReconnecting: Bool { record.isReconnecting ?? false }
+    public var isPendingSync: Bool { record.isPendingSync ?? false }
+    public var trackOffsetSeconds: TimeInterval { record.trackOffsetSeconds ?? 0 }
+    public var globalDelayMS: Int { record.globalDelayMS ?? 0 }
+    package var lastConfirmedAt: Date? { record.lastConfirmedAt ?? playback?.observedAt }
+
+    public func matchesPlaybackRound(of state: LyricsActivityState) -> Bool {
+        guard let playbackRoundID = record.playbackRoundID else { return false }
+        return playbackRoundID == state.playbackRoundID
+    }
 
     public func currentLine(at date: Date) -> LyricsLine? {
         guard case let .timeline(timeline) = lyrics,
@@ -25,11 +35,15 @@ public struct CurrentPlaybackSnapshot: Sendable {
     }
 
     package func lyricIndex(in timeline: Lyrics, at date: Date) -> Int? {
-        guard let position = playback?.extrapolatedPosition(at: date) else { return nil }
-        let effective = timeline.effectivePosition(
-            position, trackOffsetSeconds: record.trackOffsetSeconds ?? 0, globalDelayMS: record.globalDelayMS ?? 0
-        )
+        guard let effective = effectiveLyricPosition(in: timeline, at: date) else { return nil }
         return timeline.activeLineIndex(at: effective)
+    }
+
+    package func effectiveLyricPosition(in timeline: Lyrics, at date: Date) -> TimeInterval? {
+        guard let position = playback?.extrapolatedPosition(at: date) else { return nil }
+        return timeline.effectivePosition(
+            position, trackOffsetSeconds: trackOffsetSeconds, globalDelayMS: globalDelayMS
+        )
     }
 }
 
@@ -53,6 +67,7 @@ package struct SnapshotRecord: Codable, Sendable {
     package let schemaVersion: Int
     package let id: UUID
     package let playbackGeneration: UInt64
+    package let playbackRoundID: UUID?
     package let phase: PlaybackProjection.Phase
     package let track: MusicTrack?
     package let playback: PlaybackState?
@@ -61,11 +76,14 @@ package struct SnapshotRecord: Codable, Sendable {
     package let globalDelayMS: Int?
     package let artworkID: UUID?
     package let isReconnecting: Bool?
+    package let isPendingSync: Bool?
+    package let lastConfirmedAt: Date?
 
     package init(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) {
         schemaVersion = 1
         id = UUID()
         playbackGeneration = generation
+        playbackRoundID = projection.round?.id
         phase = projection.phase
         track = projection.track
         playback = projection.playback
@@ -74,14 +92,25 @@ package struct SnapshotRecord: Codable, Sendable {
         globalDelayMS = projection.globalDelayMS
         self.artworkID = artworkID
         isReconnecting = projection.isReconnecting
+        isPendingSync = projection.isPendingSync
+        lastConfirmedAt = projection.lastConfirmedAt
     }
 
     package func matches(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) -> Bool {
-        playbackGeneration == generation && phase == projection.phase && track == projection.track
+        let confirmationIsCurrent: Bool
+        if let lastConfirmedAt, let confirmedAt = projection.lastConfirmedAt {
+            // Equivalent position observations maintain freshness without writing at the player's sample rate.
+            confirmationIsCurrent = confirmedAt.timeIntervalSince(lastConfirmedAt) < 2
+        } else {
+            confirmationIsCurrent = lastConfirmedAt == projection.lastConfirmedAt
+        }
+        return playbackGeneration == generation && playbackRoundID == projection.round?.id
+            && phase == projection.phase && track == projection.track
             && playback == projection.playback && lyrics == projection.lyrics && self.artworkID == artworkID
             && (trackOffsetSeconds ?? 0) == projection.trackOffsetSeconds
             && (globalDelayMS ?? 0) == projection.globalDelayMS
             && (isReconnecting ?? false) == projection.isReconnecting
+            && (isPendingSync ?? false) == projection.isPendingSync && confirmationIsCurrent
     }
 }
 

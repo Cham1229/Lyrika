@@ -92,7 +92,11 @@ final class PlaybackSnapshotPublication {
         let line = snapshot.currentLine(at: .now)?.text
         logger.info("event=snapshot_written id=\(snapshot.id.uuidString, privacy: .public) generation=\(snapshot.playbackGeneration) phase=\(snapshot.phase.rawValue, privacy: .public) lyric=\(line != nil) artwork=\(snapshot.artworkJPEG != nil)")
         if forceReload || widgetSnapshot?.phase != snapshot.phase || widgetSnapshot?.track != snapshot.track
-            || widgetSnapshot?.playback?.status != snapshot.playback?.status
+            || widgetSnapshot?.playback != snapshot.playback
+            || widgetSnapshot?.isReconnecting != snapshot.isReconnecting
+            || widgetSnapshot?.isPendingSync != snapshot.isPendingSync
+            || widgetSnapshot?.trackOffsetSeconds != snapshot.trackOffsetSeconds
+            || widgetSnapshot?.globalDelayMS != snapshot.globalDelayMS
             || widgetSnapshot?.lyrics != snapshot.lyrics || widgetLine != line
             || widgetSnapshot?.artworkJPEG != snapshot.artworkJPEG {
             WidgetCenter.shared.reloadAllTimelines()

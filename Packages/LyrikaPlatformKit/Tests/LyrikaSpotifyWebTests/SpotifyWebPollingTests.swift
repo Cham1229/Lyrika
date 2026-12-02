@@ -4,6 +4,25 @@ import LyrikaSpotifyWeb
 import XCTest
 
 final class SpotifyWebPollingTests: XCTestCase {
+    func testPhoneCallBacksOffWithoutPublishingAnUnavailableSampleOrError() async {
+        let script = PhoneCallPollScript()
+        let http = RecordingHTTPClient { _ in try await script.nextResponse() }
+        let session = SpotifyWebSession(http: http, store: MemoryCredentialStore(testCredentials()), now: { testDate })
+        let api = SpotifyWebAPI(http: http, session: session, now: { testDate })
+        let poller = SpotifyWebPoller(api: api) { try await script.sleep($0) }
+        var samples: [PlaybackObservation] = []
+        for await sample in poller.observations(report: { await script.report($0) }) {
+            samples.append(sample)
+        }
+
+        let delays = await script.delays
+        let failures = await script.failures
+        XCTAssertEqual(delays, [15, 8])
+        XCTAssertTrue(failures.isEmpty)
+        XCTAssertEqual(samples.count, 1)
+        guard case .idle? = samples.first else { return XCTFail("Expected the first sample after the call") }
+    }
+
     func testPollingHonorsRetryAfterAndSlowsDownWhenIdleOrInBackground() async {
         let script = PollScript()
         let http = RecordingHTTPClient { _ in await script.nextResponse() }
@@ -45,6 +64,27 @@ final class SpotifyWebPollingTests: XCTestCase {
         XCTAssertNil(projection.track)
         let requests = await http.requests
         XCTAssertEqual(requests.count, 1)
+    }
+}
+
+private actor PhoneCallPollScript {
+    private var requests = 0
+    private(set) var delays: [TimeInterval] = []
+    private(set) var failures: [SpotifyWebError] = []
+
+    func nextResponse() throws -> RecordingHTTPClient.Reply {
+        requests += 1
+        if requests == 1 { throw URLError(.callIsActive) }
+        return (204, [:], "")
+    }
+
+    func sleep(_ delay: TimeInterval) throws {
+        delays.append(delay)
+        if delays.count == 2 { throw CancellationError() }
+    }
+
+    func report(_ error: SpotifyWebError?) {
+        if let error { failures.append(error) }
     }
 }
 

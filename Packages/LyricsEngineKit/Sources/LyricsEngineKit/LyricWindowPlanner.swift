@@ -74,6 +74,7 @@ public struct LyricsActivityState: Codable, Hashable, Sendable {
     }
 
     public let generation: UInt64
+    public let playbackRoundID: UUID?
     public let trackKey: String
     public let title: String
     public let artist: String
@@ -123,11 +124,12 @@ public struct LyricsActivityState: Codable, Hashable, Sendable {
     }
 
     init(
-        generation: UInt64, trackKey: String, title: String, artist: String,
+        generation: UInt64, playbackRoundID: UUID?, trackKey: String, title: String, artist: String,
         isPlaying: Bool, isPaused: Bool, degraded: LockScreenDegradedState, windowStartDate: Date,
         windowEndDate: Date, slots: [LyricSlot], placeholder: Placeholder, appearance: LyricsActivityAppearance
     ) {
         self.generation = generation
+        self.playbackRoundID = playbackRoundID
         self.trackKey = trackKey
         self.title = title
         self.artist = artist
@@ -216,7 +218,8 @@ public struct LyricWindowPlanner: Sendable {
         }
         let end = isPlaying ? min(horizon, slots.last?.end ?? horizon) : 0
         var state = LyricsActivityState(
-            generation: projection.generation, trackKey: Self.truncate(track?.dedupKey ?? "", bytes: 120),
+            generation: projection.generation, playbackRoundID: projection.round?.id,
+            trackKey: Self.truncate(track?.dedupKey ?? "", bytes: 120),
             title: Self.truncate(String((track?.title ?? "").prefix(64)), bytes: 192),
             artist: Self.truncate(String((track?.artist ?? "").prefix(48)), bytes: 144),
             isPlaying: isPlaying, isPaused: paused, degraded: degraded, windowStartDate: date,

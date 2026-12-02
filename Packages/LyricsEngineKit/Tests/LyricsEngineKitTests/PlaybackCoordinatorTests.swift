@@ -3,6 +3,33 @@ import XCTest
 import LyricsEngineKit
 
 final class PlaybackCoordinatorTests: XCTestCase {
+    func testRefreshWaitsForTheSameRoundAndRespectsItsBudget() async throws {
+        let coordinator = PlaybackCoordinator()
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let firstRound = try XCTUnwrap(first.round)
+
+        let timedOut = try await coordinator.waitForLyrics(in: firstRound, timeout: .milliseconds(20))
+        XCTAssertNil(timedOut)
+
+        let refresh = Task { try await coordinator.waitForLyrics(in: firstRound, timeout: .seconds(1)) }
+        await coordinator.applyLyrics(.timeline(lyrics("A line")), for: firstRound)
+        let refreshed = try await refresh.value
+        XCTAssertEqual(refreshed?.round, firstRound)
+        XCTAssertEqual(refreshed?.lyrics, .timeline(lyrics("A line")))
+
+        await coordinator.receive(observation("B", at: 2), from: connection)
+        let second = await coordinator.projection
+        let secondRound = try XCTUnwrap(second.round)
+        let interrupted = Task { try await coordinator.waitForLyrics(in: secondRound, timeout: .seconds(1)) }
+        await coordinator.receive(observation("A", at: 3), from: connection)
+        let newest = await coordinator.projection
+        await coordinator.applyLyrics(.timeline(lyrics("New A line")), for: try XCTUnwrap(newest.round))
+        let superseded = try await interrupted.value
+        XCTAssertNil(superseded)
+    }
+
     func testColdBootWaitsForAnExplicitIdleObservation() async {
         let previousSession = PlaybackCoordinator()
         let staleConnection = await previousSession.connection

@@ -85,6 +85,9 @@ public final class SpotifyAppRemotePlayback {
         guard connection != nil else { return }
         if active {
             begin()
+        } else if status == .connected {
+            // An already live IPC connection can serve a background Intent while the OS keeps it open.
+            return
         } else if attempt != nil || status == .reconnecting {
             clearAttempt()
             markReconnecting()
@@ -116,18 +119,29 @@ public final class SpotifyAppRemotePlayback {
 
     public func resample() async throws {
         guard let connection, let attempt, status == .connected else { throw SpotifyAppRemoteActionError.disconnected }
-        let observation = try await transport.playback()
+        let observation: PlaybackObservation
+        do {
+            observation = try await transport.playback()
+        } catch SpotifyAppRemoteActionError.disconnected {
+            if self.connection == connection, self.attempt == attempt { connectionLost() }
+            throw SpotifyAppRemoteActionError.disconnected
+        }
         try Task.checkCancellation()
         guard self.connection == connection, self.attempt == attempt else { throw CancellationError() }
         await coordinator.receive(observation, from: connection)
     }
 
     public func runControl(_ command: SpotifyAppRemoteControl) async throws {
-        guard let connection, await coordinator.connection == connection, status == .connected else {
+        guard let connection, await coordinator.connection == connection, let attempt, status == .connected else {
             throw SpotifyAppRemoteActionError.disconnected
         }
         try Task.checkCancellation()
-        try await transport.control(command)
+        do {
+            try await transport.control(command)
+        } catch SpotifyAppRemoteActionError.disconnected {
+            if self.connection == connection, self.attempt == attempt { connectionLost() }
+            throw SpotifyAppRemoteActionError.disconnected
+        }
     }
 
     private func begin() {

@@ -17,7 +17,7 @@ final class LyricsLiveActivityService {
     }
 
     private let coordinator: PlaybackCoordinator
-    private let onSubmission: (PlaybackProjection, String) -> Void
+    private let recordEvent: (String, PlaybackProjection?, String) -> Void
     private let defaults: UserDefaults
     private let planner = LyricWindowPlanner()
     private let logger = Logger(subsystem: "com.lyrika.app", category: "live-activity")
@@ -25,6 +25,8 @@ final class LyricsLiveActivityService {
     private var sceneActive = false
     private var fullscreenVisible = false
     private var interruptedAt: Date?
+    private var interruptedKeepAliveRound: PlaybackRound?
+    private var recoverySampleAfter: Date?
     private var requireSampleAfter: Date?
     private var pauseStartedAt: Date?
     private var dismissedRound: PlaybackRound?
@@ -56,7 +58,10 @@ final class LyricsLiveActivityService {
         }
     }
     var autoKeepAlive: Bool {
-        didSet { defaults.set(autoKeepAlive, forKey: "lyrika.v1.la.autoKeepAlive") }
+        didSet {
+            defaults.set(autoKeepAlive, forKey: "lyrika.v1.la.autoKeepAlive")
+            if !autoKeepAlive { interruptedKeepAliveRound = nil }
+        }
     }
     var hideInFullscreen: Bool {
         didSet {
@@ -66,14 +71,15 @@ final class LyricsLiveActivityService {
     }
 
     var wantsKeepAlive: Bool {
-        isEnabled && systemAllowsActivities && autoKeepAlive && isActive && interruptedAt == nil
-            && submittedState?.isPlaying == true && projection.playback?.isPlaying == true
+        guard isEnabled, systemAllowsActivities, autoKeepAlive, isActive else { return false }
+        if let interruptedKeepAliveRound, projection.round == interruptedKeepAliveRound { return true }
+        return interruptedAt == nil && submittedState?.isPlaying == true
             && !projection.isPendingSync && !projection.isReconnecting
     }
 
-    init(coordinator: PlaybackCoordinator, onSubmission: @escaping (PlaybackProjection, String) -> Void = { _, _ in }) {
+    init(coordinator: PlaybackCoordinator, recordEvent: @escaping (String, PlaybackProjection?, String) -> Void) {
         self.coordinator = coordinator
-        self.onSubmission = onSubmission
+        self.recordEvent = recordEvent
         let defaults = AppGroupResolver.current.groupID.flatMap(UserDefaults.init(suiteName:)) ?? .standard
         self.defaults = defaults
         isEnabled = defaults.object(forKey: "lyrika.v1.la.enabled") as? Bool ?? true
@@ -109,6 +115,7 @@ final class LyricsLiveActivityService {
 
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
+        if !enabled { interruptedKeepAliveRound = nil }
         defaults.set(enabled, forKey: "lyrika.v1.la.enabled")
         if enabled { dismissedRound = nil }
         enqueue(forced: true)
@@ -132,9 +139,13 @@ final class LyricsLiveActivityService {
     func setInterrupted(_ interrupted: Bool) {
         guard interrupted != (interruptedAt != nil) else { return }
         if interrupted {
+            if wantsKeepAlive { interruptedKeepAliveRound = projection.round }
             interruptedAt = .now
+            recoverySampleAfter = nil
         } else {
-            requireSampleAfter = interruptedAt
+            let now = Date()
+            recoverySampleAfter = now
+            requireSampleAfter = now
             interruptedAt = nil
         }
         enqueue(forced: true)
@@ -151,11 +162,14 @@ final class LyricsLiveActivityService {
         let old = projection
         guard new.revision >= old.revision else { return }
         projection = new
+        if new.round != old.round {
+            interruptedKeepAliveRound = nil
+        }
         if old.round != new.round || old.phase != new.phase || old.track != new.track || old.playback != new.playback
             || old.lyrics != new.lyrics || old.isPendingSync != new.isPendingSync
             || old.isReconnecting != new.isReconnecting || old.trackOffsetSeconds != new.trackOffsetSeconds
             || old.globalDelayMS != new.globalDelayMS
-            || (submittedState?.degraded == .staleRefresh && old.lastConfirmedAt != new.lastConfirmedAt) {
+            || (requireSampleAfter != nil && old.lastConfirmedAt != new.lastConfirmedAt) {
             enqueue()
         }
     }
@@ -197,7 +211,7 @@ final class LyricsLiveActivityService {
         if let previous = submittedState, let end = previous.staleDate, now > end.addingTimeInterval(0.25),
            projection.round == submittedRound || submittedRound == nil,
            (projection.lastConfirmedAt ?? .distantPast) <= (submittedConfirmation ?? previous.windowStartDate) {
-            requireSampleAfter = submittedConfirmation ?? previous.windowStartDate
+            requireSampleAfter = max(requireSampleAfter ?? .distantPast, submittedConfirmation ?? previous.windowStartDate)
         }
         if let threshold = requireSampleAfter, let observedAt = projection.lastConfirmedAt, observedAt > threshold {
             requireSampleAfter = nil
@@ -205,15 +219,17 @@ final class LyricsLiveActivityService {
 
         var appearance = self.appearance
         appearance.islandHidden = fullscreenVisible && hideInFullscreen
+        let awaitingRecovery = recoverySampleAfter.map { (projection.lastConfirmedAt ?? .distantPast) <= $0 } ?? false
         guard let state = planner.plan(
-            projection, at: now, appearance: appearance, interruptedAt: interruptedAt,
+            projection, at: now, appearance: appearance,
+            interruptedAt: interruptedAt ?? (awaitingRecovery ? recoverySampleAfter : nil),
             waitingForFreshSample: requireSampleAfter != nil
         ) else {
             if submittedRound != nil { await endActivity() }
             return
         }
         if state.isPaused && state.degraded == .normal {
-            pauseStartedAt = pauseStartedAt ?? projection.playback?.observedAt ?? now
+            pauseStartedAt = pauseStartedAt ?? max(projection.playback?.observedAt ?? now, recoverySampleAfter ?? .distantPast)
         } else {
             pauseStartedAt = nil
         }
@@ -241,7 +257,8 @@ final class LyricsLiveActivityService {
             }
             return
         }
-        if !request.forced, let previous = submittedState, shouldKeep(previous, insteadOf: state, at: now) {
+        if !request.forced, recoverySampleAfter == nil,
+           let previous = submittedState, shouldKeep(previous, insteadOf: state, at: now) {
             schedule(at: closeDate ?? previous.nextUpdateDate(after: now))
             return
         }
@@ -252,7 +269,7 @@ final class LyricsLiveActivityService {
     }
 
     private func shouldKeep(_ old: LyricsActivityState, insteadOf new: LyricsActivityState, at date: Date) -> Bool {
-        guard old.generation == new.generation, old.trackKey == new.trackKey,
+        guard old.generation == new.generation, old.playbackRoundID == new.playbackRoundID, old.trackKey == new.trackKey,
               old.title == new.title, old.artist == new.artist,
               old.degraded == new.degraded, old.placeholder == new.placeholder, old.isPaused == new.isPaused,
               old.appearance == new.appearance, old.isPlaying == new.isPlaying else { return false }
@@ -282,8 +299,15 @@ final class LyricsLiveActivityService {
         isActive = true
         activityObservation?.cancel()
         activityObservation = Task { [weak self] in
+            var wasStale = false
+            if current.activityState == .stale {
+                self?.recordStale(current)
+                wasStale = true
+            }
             for await value in current.activityStateUpdates {
                 guard let self, !Task.isCancelled, self.activity?.id == current.id else { return }
+                if value == .stale, !wasStale { self.recordStale(current) }
+                wasStale = value == .stale
                 if value == .ended || value == .dismissed {
                     self.dismissedRound = self.projection.round
                     self.clearActivity()
@@ -293,14 +317,25 @@ final class LyricsLiveActivityService {
         }
     }
 
+    private func recordStale(_ current: LyricActivity) {
+        guard activity?.id == current.id else { return }
+        let state = current.content.state
+        let matchingProjection = projection.round?.id == state.playbackRoundID ? projection : nil
+        recordEvent("la_stale_triggered", matchingProjection, "generation=\(state.generation)")
+    }
+
     private func didSubmit(_ state: LyricsActivityState, projection: PlaybackProjection, event: String) {
         submittedState = state
         submittedRound = projection.round
         submittedConfirmation = projection.lastConfirmedAt
+        if let recoverySampleAfter, let observedAt = projection.lastConfirmedAt, observedAt > recoverySampleAfter {
+            self.recoverySampleAfter = nil
+            interruptedKeepAliveRound = nil
+        }
         let staleAt = state.staleDate?.timeIntervalSince1970 ?? 0
         let detail = "\(event) state=\(state.degraded.rawValue) generation=\(state.generation) slots=\(state.slots.count) staleAt=\(staleAt)"
         logger.info("event=la_update_submitted detail=\(detail, privacy: .public)")
-        onSubmission(projection, detail)
+        recordEvent("la_update_submitted", projection, detail)
     }
 
     private func schedule(at date: Date?) {
@@ -330,5 +365,6 @@ final class LyricsLiveActivityService {
         submittedState = nil
         submittedRound = nil
         submittedConfirmation = nil
+        interruptedKeepAliveRound = nil
     }
 }

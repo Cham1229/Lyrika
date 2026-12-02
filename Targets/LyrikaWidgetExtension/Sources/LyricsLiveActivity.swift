@@ -39,7 +39,7 @@ struct LyricsLiveActivity: Widget {
                 if !state.hidesIsland { artwork.image(size: 24) }
             } compactTrailing: {
                 if !state.hidesIsland {
-                    let width: CGFloat = state.appearance.islandWidth == .longest ? 124 : 74
+                    let width: CGFloat = state.appearance.islandWidth == .longest ? .infinity : 74
                     ActivityLyricBody(
                         state: state, isStale: context.isStale, layout: .compact,
                         tint: state.appearance.islandUsesArtworkColor ? artwork.tint : .primary
@@ -293,12 +293,15 @@ private struct ActivityArtwork {
     }()
 
     init(state: LyricsActivityState) {
-        let identifier = "\(state.generation):\(state.trackKey)" as NSString
+        guard let snapshot = try? CurrentPlaybackSnapshotReader().read(), snapshot.matchesPlaybackRound(of: state),
+              let artworkID = snapshot.artworkID, let jpeg = snapshot.artworkJPEG else {
+            cover = nil
+            return
+        }
+        let identifier = artworkID.uuidString as NSString
         if let cached = Self.cache.object(forKey: identifier) {
             cover = cached
-        } else if let snapshot = try? CurrentPlaybackSnapshotReader().read(),
-                  snapshot.playbackGeneration == state.generation, snapshot.track?.dedupKey == state.trackKey,
-                  let jpeg = snapshot.artworkJPEG, let image = UIImage(data: jpeg) {
+        } else if let image = UIImage(data: jpeg) {
             Self.cache.setObject(image, forKey: identifier)
             cover = image
         } else {

@@ -22,9 +22,24 @@ final class SpotifyAppRemotePlaybackTests: XCTestCase {
         await coordinator.applyLyrics(.timeline(lyrics), for: round)
 
         playback.setSceneActive(false)
+        XCTAssertEqual(playback.status, .connected)
+        XCTAssertTrue(transport.listening)
+        transport.queriedPlayback = sample("A", position: 4, at: now)
+        try await playback.resample()
+        try await playback.runControl(.pause)
+        XCTAssertEqual(transport.controls, [.pause])
+        let backgroundProjection = await coordinator.projection
+        XCTAssertEqual(backgroundProjection.playback?.position, 4)
+
+        let retry = expectation(description: "background must wait to attempt reconnect")
+        retry.isInverted = true
+        transport.onConnect = { retry.fulfill() }
+        try transport.send(.disconnected, attempt: 0)
         XCTAssertEqual(playback.status, .reconnecting)
         let disconnected = await waitForProjection(coordinator) { $0.isReconnecting }
         XCTAssertEqual(disconnected?.currentLine(at: now.addingTimeInterval(20))?.text, "First")
+        await fulfillment(of: [retry], timeout: 0.7)
+        transport.onConnect = nil
 
         playback.setSceneActive(true)
         try transport.send(.playback(sample("A", position: 20, at: now)), attempt: 1)
@@ -165,6 +180,8 @@ private final class TestAppRemoteTransport: SpotifyAppRemoteTransporting {
     var availability: SpotifyAppRemoteAvailability = .available
     var hasAccessToken = true
     var onConnect: (() -> Void)?
+    var queriedPlayback: PlaybackObservation?
+    private(set) var controls: [SpotifyAppRemoteControl] = []
     private(set) var listening = false
     var authorizing: Bool { authorization != nil }
     private var attempts: [@MainActor (SpotifyAppRemoteEvent) -> Void] = []
@@ -184,6 +201,14 @@ private final class TestAppRemoteTransport: SpotifyAppRemoteTransporting {
         onConnect?()
     }
     func disconnect() { listening = false }
+    func playback() async throws -> PlaybackObservation {
+        guard listening, let queriedPlayback else { throw SpotifyAppRemoteActionError.disconnected }
+        return queriedPlayback
+    }
+    func control(_ command: SpotifyAppRemoteControl) async throws {
+        guard listening else { throw SpotifyAppRemoteActionError.disconnected }
+        controls.append(command)
+    }
 
     func send(_ event: SpotifyAppRemoteEvent, attempt: Int) throws {
         try XCTUnwrap(attempts.indices.contains(attempt) ? attempts[attempt] : nil)(event)
