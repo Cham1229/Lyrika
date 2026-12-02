@@ -35,6 +35,6 @@ private struct LyricsControlValue: ControlValueProvider {
 
     func currentValue() async throws -> Bool {
         guard let settings = LyrikaSettingsStore.shared else { return false }
-        return live ? settings.liveLyricsEnabled : settings.floatingLyricsActive
+        return live ? settings.liveLyricsEnabled : settings.floatingLyricsRequested
     }
 }

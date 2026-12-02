@@ -5,12 +5,6 @@ import SwiftUI
 enum LyricsPlaybackPreferences {
     private static let matchKey = "lyrika.v1.full.fuzzyMatch"
     static let delayKey = "lyrika.v1.full.globalDelayMS"
-    static let carPlayDelayEnabledKey = "lyrika.v1.full.carPlayDelayEnabled"
-    static let carPlayDelayKey = "lyrika.v1.full.carPlayDelayMS"
-
-    static var carPlayDelayOverrideMS: Int? {
-        defaults.bool(forKey: carPlayDelayEnabledKey) ? defaults.integer(forKey: carPlayDelayKey) : nil
-    }
 
     private static var defaults: UserDefaults {
         LyrikaSettingsStore.current.defaults
@@ -279,9 +273,9 @@ struct GlobalLyricsDelaySettingsSection: View {
     let state: AppState
     @AppStorage(LyricsPlaybackPreferences.delayKey, store: LyrikaSettingsStore.current.defaults)
     private var savedDelay = 0
-    @AppStorage(LyricsPlaybackPreferences.carPlayDelayEnabledKey, store: LyrikaSettingsStore.current.defaults)
+    @AppStorage(LyrikaSettingsStore.carPlayDelayEnabledKey, store: LyrikaSettingsStore.current.defaults)
     private var usesCarPlayDelay = false
-    @AppStorage(LyricsPlaybackPreferences.carPlayDelayKey, store: LyrikaSettingsStore.current.defaults)
+    @AppStorage(LyrikaSettingsStore.carPlayDelayMSKey, store: LyrikaSettingsStore.current.defaults)
     private var carPlayDelay = 0
     @State private var draft: String?
     @FocusState private var editing: Bool
@@ -367,6 +361,9 @@ struct ManualLyricsTrackMenu: View {
                         exportsLyrics = true
                     }
                 }
+            }
+            Menu("歌词语言", systemImage: "character.bubble") {
+                LyricsLanguageControls()
             }
             if state.lyricsReportingEnabled, (try? CustomHTTPProvider.validatedEndpoint(reportEndpoint)) != nil,
                LyricsReport(playback: projection, type: .wrongLyrics) != nil {

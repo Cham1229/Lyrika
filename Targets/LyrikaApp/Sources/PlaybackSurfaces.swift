@@ -47,7 +47,8 @@ final class PlaybackSurfaces {
         self.audio = audio
         let floatingLyrics = FloatingLyricsPiPManager(
             acquireLease: { try await audio.coordinator.acquire(.floatingPiP) },
-            releaseLease: { try await audio.coordinator.release(.floatingPiP) }
+            releaseLease: { try await audio.coordinator.release(.floatingPiP) },
+            onRequestChanged: Self.publishFloatingRequest
         )
         self.floatingLyrics = floatingLyrics
 
@@ -80,18 +81,11 @@ final class PlaybackSurfaces {
         )
         receive(state.playback)
         observeKeepAlive()
-        LyrikaSettingsStore.current.floatingLyricsActive = false
-        observeFloatingControl()
+        Self.publishFloatingRequest(floatingLyrics.isRequested)
     }
 
-    private func observeFloatingControl() {
-        let active = withObservationTracking {
-            floatingLyrics.isActive
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.observeFloatingControl() }
-        }
-        let settings = LyrikaSettingsStore.current
-        settings.floatingLyricsActive = active
+    private static func publishFloatingRequest(_ requested: Bool) {
+        LyrikaSettingsStore.current.floatingLyricsRequested = requested
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadControls(ofKind: PlaybackControlKind.floating)
         }
@@ -109,7 +103,7 @@ final class PlaybackSurfaces {
         Task { [weak self] in
             guard let self, let state else { return }
             await state.coordinator.setCarPlayDelayOverrideMS(
-                carPlayConnected ? LyricsPlaybackPreferences.carPlayDelayOverrideMS : nil
+                carPlayConnected ? LyrikaSettingsStore.current.carPlayDelayOverrideMS : nil
             )
         }
     }

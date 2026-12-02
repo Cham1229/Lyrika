@@ -149,6 +149,31 @@ final class FloatingLyricsPiPSessionTests: XCTestCase {
         XCTAssertTrue(session.isActive)
         XCTAssertEqual(Array(platform.events.suffix(3)), [.acquire, .start, .enabled(true)])
     }
+
+    func testControlKeepsRequestOnWhilePiPWaitsOrIsAutomaticallyHidden() async throws {
+        let name = "lyrika.pip-control-test.\(UUID())"
+        let app = LyrikaSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        let control = LyrikaSettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        defer { app.defaults.removePersistentDomain(forName: name) }
+        let platform = PiPPlatformProbe()
+        let session = platform.makeSession(onRequestChanged: { app.floatingLyricsRequested = $0 })
+
+        session.requestStart(musicApp: .none)
+        XCTAssertFalse(session.isActive)
+        XCTAssertTrue(control.floatingLyricsRequested)
+        session.updateEnvironment(isForeground: true, isReady: true, isAllowed: true)
+        await platform.waitForStart()
+        session.didStart()
+
+        session.updateEnvironment(isForeground: false, isReady: true, isAllowed: false)
+        session.didStop()
+        await platform.waitForRelease()
+        XCTAssertFalse(session.isActive)
+        XCTAssertTrue(control.floatingLyricsRequested)
+
+        session.requestStop()
+        XCTAssertFalse(control.floatingLyricsRequested)
+    }
 }
 
 private enum TestError: Error { case startFailed }
@@ -167,7 +192,10 @@ private final class PiPPlatformProbe {
     private let receivedError = XCTestExpectation(description: "PiP failure surfaced")
     private var acquisition: CheckedContinuation<Void, Never>?
 
-    func makeSession(acquire: @escaping () async throws -> Void = {}) -> FloatingLyricsPiPSession {
+    func makeSession(
+        acquire: @escaping () async throws -> Void = {},
+        onRequestChanged: @escaping @MainActor (Bool) -> Void = { _ in }
+    ) -> FloatingLyricsPiPSession {
         FloatingLyricsPiPSession(
             acquireLease: {
                 self.events.append(.acquire)
@@ -186,6 +214,7 @@ private final class PiPPlatformProbe {
             stopPiP: { self.events.append(.stop) },
             openMusicApp: { self.events.append(.open($0)) },
             persistEnabled: { self.events.append(.enabled($0)) },
+            onRequestChanged: onRequestChanged,
             reportError: { _ in
                 self.events.append(.error)
                 self.receivedError.fulfill()

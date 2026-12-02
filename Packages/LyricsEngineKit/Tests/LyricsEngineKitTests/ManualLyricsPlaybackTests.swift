@@ -162,6 +162,24 @@ final class ManualLyricsPlaybackTests: XCTestCase {
         }
     }
 
+    func testRefreshingAnUnchangedLocalFileKeepsGeneratedTranslations() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PlaybackCoordinator(
+            lyricsDirectory: directory, lyricsDisplayOptions: .init(translationLanguage: "en")
+        )
+        let round = try await play("Song", in: coordinator)
+        let data = Data("[00:00.50]风".utf8)
+        try await coordinator.importLocalLyrics(data, named: "Song.lrc", for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        await coordinator.applyTranslations([0: "Wind"], for: input)
+
+        try await coordinator.refreshLocalLyrics(for: round)
+        let refreshed = await coordinator.projection
+        XCTAssertEqual(refreshed.currentLine(at: .distantPast)?.translations, ["en": "Wind"])
+    }
+
     func testExportAndRebindPreserveDisplayTimeWithBothOffsets() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

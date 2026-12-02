@@ -13,7 +13,7 @@ struct PlaybackTransportButtons: View {
     var body: some View {
         HStack(spacing: prominent ? 12 : 0) {
             button("上一首", icon: "backward.end.fill", action: .previous)
-            button(isPlaying ? String(localized: "暂停") : String(localized: "播放"),
+            button(isPlaying ? "暂停" : "播放",
                    icon: isPlaying ? "pause.fill" : "play.fill", action: .toggle)
                 .disabled(!canToggle)
             button("下一首", icon: "forward.end.fill", action: .next)
@@ -23,7 +23,7 @@ struct PlaybackTransportButtons: View {
         .opacity(command == nil ? 0.55 : 1)
     }
 
-    private func button(_ title: String, icon: String, action: Command) -> some View {
+    private func button(_ title: LocalizedStringKey, icon: String, action: Command) -> some View {
         Button {
             command?(action)
         } label: {

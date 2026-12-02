@@ -131,7 +131,7 @@ public actor PlaybackCoordinator {
     private var sourceLyrics: LyricPresentation = .loading
     private var lyricsDisplayOptions: LyricsDisplayOptions
     private let lyricsTextEnhancer: LyricsTextEnhancer
-    private var generatedTranslations: [Int: String] = [:]
+    private var generatedTranslations: (input: LyricsTranslationInput, lines: [Int: String])?
     private var storage: LyricsPlaybackStorage?
     private let searchEngine: LyricsSearchEngine?
     private let customHTTPProvider: @Sendable () -> CustomHTTPProvider?
@@ -392,7 +392,7 @@ public actor PlaybackCoordinator {
     public func setLyricsDisplayOptions(_ options: LyricsDisplayOptions) {
         guard options != lyricsDisplayOptions else { return }
         if options.translationLanguage != lyricsDisplayOptions.translationLanguage {
-            generatedTranslations = [:]
+            generatedTranslations = nil
         }
         lyricsDisplayOptions = options
         updateLyricsDisplay()
@@ -400,15 +400,19 @@ public actor PlaybackCoordinator {
     }
 
     public var translationInput: LyricsTranslationInput? {
-        guard let round = projection.round, let language = lyricsDisplayOptions.translationLanguage,
-              case let .timeline(lyrics) = sourceLyrics else { return nil }
-        return LyricsTranslationInput(round: round, lyrics: lyrics, language: language)
+        guard let round = projection.round, let language = lyricsDisplayOptions.translationLanguage else { return nil }
+        switch sourceLyrics {
+        case let .timeline(lyrics), let .plain(lyrics):
+            return LyricsTranslationInput(round: round, lyrics: lyrics, language: language)
+        default:
+            return nil
+        }
     }
 
     public func applyTranslations(_ translations: [Int: String], for input: LyricsTranslationInput) {
         guard input == translationInput else { return }
         let eligible = input.requests
-        generatedTranslations = translations.filter { eligible[$0.key] != nil }
+        generatedTranslations = (input, translations.filter { eligible[$0.key] != nil })
         updateLyricsDisplay()
         publish()
     }
@@ -506,8 +510,6 @@ public actor PlaybackCoordinator {
     }
 
     private func presentLyrics(_ result: LyricPresentation, for round: PlaybackRound) {
-        guard result != .loading else { return }
-        generatedTranslations = [:]
         switch result {
         case .loading:
             return
@@ -526,17 +528,21 @@ public actor PlaybackCoordinator {
             sourceLyrics = result
             emit(.lookupFailed, for: round)
         }
+        if generatedTranslations?.input != translationInput { generatedTranslations = nil }
         updateLyricsDisplay()
     }
 
     private func updateLyricsDisplay() {
+        let translations = generatedTranslations?.lines ?? [:]
         switch sourceLyrics {
         case let .timeline(lyrics):
             projection.lyrics = .timeline(lyricsTextEnhancer.display(
-                lyrics, options: lyricsDisplayOptions, translations: generatedTranslations
+                lyrics, options: lyricsDisplayOptions, translations: translations
             ))
         case let .plain(lyrics):
-            projection.lyrics = .plain(lyricsTextEnhancer.display(lyrics, options: lyricsDisplayOptions, translations: [:]))
+            projection.lyrics = .plain(lyricsTextEnhancer.display(
+                lyrics, options: lyricsDisplayOptions, translations: translations
+            ))
         default:
             projection.lyrics = sourceLyrics
         }
@@ -647,11 +653,13 @@ public actor PlaybackCoordinator {
         lookupTask = nil
         lookupID = nil
         sourceLyrics = .loading
-        generatedTranslations = [:]
         projection.lyrics = .loading
         didStartOnlineLookup = false
         didRenderFullscreen = false
-        if let withdrawal { emit(.lyricsWithdrawn, for: withdrawal) }
+        if let withdrawal {
+            generatedTranslations = nil
+            emit(.lyricsWithdrawn, for: withdrawal)
+        }
     }
 
     private func emit(

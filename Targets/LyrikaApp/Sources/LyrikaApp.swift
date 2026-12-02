@@ -84,6 +84,7 @@ final class LyrikaRuntime {
             customHTTPProvider: { CustomHTTPSettingsStore.configuredProvider() },
             persistFuzzyMatch: { LyricsPlaybackPreferences.saveFuzzyMatch($0) },
             persistGlobalDelayMS: { LyricsPlaybackPreferences.saveGlobalDelayMS($0) },
+            lyricsDisplayOptions: LyrikaSettingsStore.current.lyricLanguagePreferences.displayOptions,
             lyricsTextEnhancer: SystemLyricsText.enhancer,
             log: { event in
                 acceptanceLogger.record(event)

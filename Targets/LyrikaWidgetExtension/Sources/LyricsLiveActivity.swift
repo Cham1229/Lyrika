@@ -92,7 +92,7 @@ private struct SupplementalLyrics: View {
                     .foregroundStyle(background == nil ? Color.secondary : .white.opacity(0.8))
                     .lineLimit(1)
                 ActivityLyricBody(
-                    state: state, isStale: context.isStale, layout: .compact,
+                    state: state, isStale: context.isStale, layout: .supplemental,
                     tint: background == nil ? .primary : .white
                 )
             }
@@ -197,7 +197,12 @@ private struct ActivityButtons: View {
 }
 
 private struct ActivityLyricBody: View {
-    enum Layout { case lockScreen, compact, expanded }
+    enum Layout {
+        case lockScreen, supplemental, compact, expanded
+
+        var isCompact: Bool { self == .compact || self == .supplemental }
+        var isIsland: Bool { self == .compact || self == .expanded }
+    }
 
     private static let logger = Logger(subsystem: "com.lyrika.app", category: "live-activity-view")
     let state: LyricsActivityState
@@ -210,13 +215,13 @@ private struct ActivityLyricBody: View {
     }
 
     private var singleLine: Bool {
-        layout == .compact || (layout == .lockScreen && state.appearance.singleLineOnLockScreen == true)
+        layout.isCompact || (layout == .lockScreen && state.appearance.singleLineOnLockScreen == true)
     }
 
     private var lyricFont: Font {
         guard layout != .lockScreen else { return .headline }
         let sizes: (small: CGFloat, standard: CGFloat, large: CGFloat) =
-            layout == .compact ? (11, 13, 15) : (14, 16, 18)
+            layout.isCompact ? (11, 13, 15) : (14, 16, 18)
         switch state.appearance.islandFontSize {
         case .small: return .system(size: sizes.small, weight: .semibold)
         case .standard: return .system(size: sizes.standard, weight: .semibold)
@@ -224,11 +229,15 @@ private struct ActivityLyricBody: View {
         }
     }
 
+    private var usesTimerMasks: Bool {
+        layout.isIsland ? state.appearance.usesTimerMasks : state.appearance.usesLockScreenTimerMasks
+    }
+
     var body: some View {
         let display = state.display(at: .now, isSystemStale: isStale)
         if display.degraded == .staleRefresh {
             staleLabel()
-        } else if !state.isPlaying || !state.appearance.usesTimerMasks || state.slots.isEmpty {
+        } else if !state.isPlaying || !usesTimerMasks || state.slots.isEmpty {
             let initial = state.display(at: state.windowStartDate)
             lyrics(initial, includeNext: state.isPlaying)
         } else {

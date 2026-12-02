@@ -87,6 +87,41 @@ final class LyricWindowPlannerTests: XCTestCase {
         XCTAssertEqual(state.display(at: anchor, isSystemStale: true).degraded, .staleRefresh)
     }
 
+    func testCarPlayCompatibilityKeepsIslandMasksAndSchedulesLockScreenLineChanges() async throws {
+        let coordinator = PlaybackCoordinator()
+        try await play(on: coordinator, lyrics: [
+            LyricsLine(index: 0, startTime: 0, text: "First"),
+            LyricsLine(index: 1, startTime: 5, text: "Second")
+        ])
+        let projection = await coordinator.projection
+        let planner = LyricWindowPlanner()
+        var appearance = LyricsActivityAppearance()
+        appearance.applyCarPlay(connected: true, compatibility: true, avoidsOverlap: true)
+        let connected = try XCTUnwrap(planner.plan(projection, at: anchor, appearance: appearance))
+        XCTAssertTrue(connected.appearance.usesTimerMasks)
+        XCTAssertFalse(connected.appearance.usesLockScreenTimerMasks)
+        XCTAssertEqual(connected.appearance.singleLineOnLockScreen, true)
+        let boundary = anchor.addingTimeInterval(5)
+        XCTAssertEqual(connected.nextUpdateDate(after: anchor), boundary)
+        XCTAssertEqual(connected.display(at: boundary).current?.text, "Second")
+        let encoded = try JSONEncoder().encode(connected)
+        XCTAssertEqual(try JSONDecoder().decode(LyricsActivityState.self, from: encoded), connected)
+
+        appearance.applyCarPlay(connected: false, compatibility: true, avoidsOverlap: true)
+        let disconnected = try XCTUnwrap(planner.plan(projection, at: anchor, appearance: appearance))
+        XCTAssertTrue(disconnected.appearance.usesLockScreenTimerMasks)
+        XCTAssertNil(disconnected.appearance.singleLineOnLockScreen)
+        XCTAssertEqual(disconnected.nextUpdateDate(after: anchor), anchor.addingTimeInterval(28))
+        let legacy = try JSONEncoder().encode(disconnected)
+        let decoded = try JSONDecoder().decode(LyricsActivityState.self, from: legacy)
+        XCTAssertNil(decoded.appearance.disablesLockScreenTimerMasks)
+
+        appearance.usesTimerMasks = false
+        let unmasked = try XCTUnwrap(planner.plan(projection, at: anchor, appearance: appearance))
+        XCTAssertFalse(unmasked.appearance.usesLockScreenTimerMasks)
+        XCTAssertEqual(unmasked.nextUpdateDate(after: anchor), boundary)
+    }
+
     func testPauseAndInvalidAppleObservationFreezeTheLastConfirmedLine() async throws {
         let coordinator = PlaybackCoordinator()
         let planner = LyricWindowPlanner()

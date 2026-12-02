@@ -34,8 +34,18 @@ public struct LyricsActivityAppearance: Codable, Hashable, Sendable {
     public var carPlayCompatibility: Bool?
     public var carPlayAvoidOverlap: Bool?
     public var singleLineOnLockScreen: Bool?
+    public var disablesLockScreenTimerMasks: Bool?
+
+    public var usesLockScreenTimerMasks: Bool {
+        usesTimerMasks && disablesLockScreenTimerMasks != true
+    }
 
     public init() {}
+
+    public mutating func applyCarPlay(connected: Bool, compatibility: Bool, avoidsOverlap: Bool) {
+        disablesLockScreenTimerMasks = connected && compatibility ? true : nil
+        singleLineOnLockScreen = connected && avoidsOverlap ? true : nil
+    }
 }
 
 public struct LyricSlot: Codable, Hashable, Sendable {
@@ -98,7 +108,7 @@ public struct LyricsActivityState: Codable, Hashable, Sendable {
         guard isPlaying, date < windowEndDate else { return nil }
         let refresh = windowEndDate.addingTimeInterval(-2)
         var next = refresh > date ? refresh : windowEndDate
-        if !appearance.usesTimerMasks {
+        if !appearance.usesLockScreenTimerMasks {
             for slot in slots {
                 for boundary in [slot.start, slot.end] {
                     let instant = windowStartDate.addingTimeInterval(boundary)

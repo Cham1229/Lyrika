@@ -7,38 +7,47 @@ import OpenCC
 import SwiftUI
 import Translation
 
-private struct LyricsLanguagePreferences: DynamicProperty {
+private struct LyricsLanguageBindings: DynamicProperty {
     private static let store = LyrikaSettingsStore.current.defaults
-    @AppStorage("lyrika.v1.text.traditionalChinese", store: store) var traditionalChinese = false
-    @AppStorage("lyrika.v1.text.japaneseReadings", store: store) var japaneseReadings = true
-    @AppStorage("lyrika.v1.text.offlineTranslation", store: store) var offlineTranslation = false
-    @AppStorage("lyrika.v1.text.translationLanguage", store: store) var translationLanguage = ""
+    @AppStorage(LyrikaSettingsStore.traditionalChineseKey, store: store)
+    var traditionalChinese = LyricLanguagePreferences.initial.traditionalChinese
+    @AppStorage(LyrikaSettingsStore.japaneseReadingsKey, store: store)
+    var japaneseReadings = LyricLanguagePreferences.initial.japaneseReadings
+    @AppStorage(LyrikaSettingsStore.offlineTranslationKey, store: store)
+    var offlineTranslation = LyricLanguagePreferences.initial.offlineTranslation
+    @AppStorage(LyrikaSettingsStore.translationLanguageKey, store: store)
+    var translationLanguage = LyricLanguagePreferences.initial.translationLanguage
 
     var options: LyricsDisplayOptions {
-        LyricsDisplayOptions(
+        LyricLanguagePreferences(
             traditionalChinese: traditionalChinese, japaneseReadings: japaneseReadings,
-            translationLanguage: offlineTranslation ? (translationLanguage.isEmpty
-                ? Locale.preferredLanguages.first ?? "en" : translationLanguage) : nil
-        )
+            offlineTranslation: offlineTranslation, translationLanguage: translationLanguage
+        ).displayOptions
     }
 }
 
 struct LyricsLanguageSettingsSection: View {
-    private var preferences = LyricsLanguagePreferences()
+    var body: some View {
+        Section("歌词语言") {
+            LyricsLanguageControls()
+        }
+    }
+}
+
+struct LyricsLanguageControls: View {
+    private var preferences = LyricsLanguageBindings()
     @Environment(\.locale) private var locale
 
     var body: some View {
-        Section("歌词语言") {
-            Toggle("显示繁体中文", isOn: preferences.$traditionalChinese)
-            Toggle("日语假名注音", isOn: preferences.$japaneseReadings)
-            if #available(iOS 18.0, *) {
-                Toggle("端侧离线翻译", isOn: preferences.$offlineTranslation)
-                if preferences.offlineTranslation {
-                    Picker("翻译目标语言", selection: preferences.$translationLanguage) {
-                        Text("跟随系统").tag("")
-                        ForEach(["zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "es", "ar"], id: \.self) { code in
-                            Text(locale.localizedString(forIdentifier: code) ?? code).tag(code)
-                        }
+        Toggle("显示繁体中文", isOn: preferences.$traditionalChinese)
+        Toggle("日语假名注音", isOn: preferences.$japaneseReadings)
+        if #available(iOS 18.0, *) {
+            Toggle("端侧离线翻译", isOn: preferences.$offlineTranslation)
+            if preferences.offlineTranslation {
+                Picker("翻译目标语言", selection: preferences.$translationLanguage) {
+                    Text("跟随系统").tag("")
+                    ForEach(["zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "es", "ar"], id: \.self) { code in
+                        Text(locale.localizedString(forIdentifier: code) ?? code).tag(code)
                     }
                 }
             }
@@ -48,7 +57,11 @@ struct LyricsLanguageSettingsSection: View {
 
 struct LyricsLanguageUpdates: ViewModifier {
     let state: AppState
-    private var preferences = LyricsLanguagePreferences()
+    private var preferences = LyricsLanguageBindings()
+
+    init(state: AppState) {
+        self.state = state
+    }
 
     func body(content: Content) -> some View {
         let options = preferences.options
@@ -90,7 +103,7 @@ private struct AutomaticLyricTranslation: View {
                     }
                 }
             }
-            .translationTask(configuration) { session in
+            .translationTask(configuration) { [input] session in
                 guard let input else { return }
                 let requests = input.requests.sorted { $0.key < $1.key }.map { index, text in
                     TranslationSession.Request(sourceText: text, clientIdentifier: String(index))
@@ -120,7 +133,7 @@ enum SystemLyricsText {
 
     private static func readings(in text: String) -> [RangeAnnotation] {
         guard NLLanguageRecognizer.dominantLanguage(for: text) == .japanese else { return [] }
-        let locale = CFLocaleCreate(nil, "ja_JP" as CFString)
+        let locale = CFLocaleCreate(nil, CFLocaleIdentifier(rawValue: "ja_JP" as CFString))
         let options = kCFStringTokenizerUnitWord | kCFStringTokenizerAttributeLatinTranscription
         let tokenizer = CFStringTokenizerCreate(
             nil, text as CFString, CFRange(location: 0, length: text.utf16.count), options, locale
@@ -133,7 +146,7 @@ enum SystemLyricsText {
                   let latin = CFStringTokenizerCopyCurrentTokenAttribute(
                     tokenizer, kCFStringTokenizerAttributeLatinTranscription
                   ) as? String,
-                  let reading = latin.applyingTransform(.latinToHiragana, reverse: false),
+                  let reading = latin.applyingTransform(StringTransform.latinToHiragana, reverse: false),
                   reading.unicodeScalars.contains(where: { (0x3040...0x309F).contains($0.value) })
             else { continue }
             result.append(RangeAnnotation(

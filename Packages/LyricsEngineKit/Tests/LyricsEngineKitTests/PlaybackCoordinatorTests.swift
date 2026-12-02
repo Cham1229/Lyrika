@@ -60,6 +60,51 @@ final class PlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(changed.lyrics, .loading)
     }
 
+    func testPlainLyricsGenerateOnlyMissingTranslations() async throws {
+        let coordinator = PlaybackCoordinator(lyricsDisplayOptions: .init(translationLanguage: "en"))
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        let content = Lyrics(format: .plain, lines: [
+            LyricsLine(index: 0, startTime: 0, text: "风"),
+            LyricsLine(index: 1, startTime: 0, text: "去", translations: ["default": "Leave"])
+        ])
+        await coordinator.applyLyrics(.plain(content), for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        XCTAssertEqual(input.requests, [0: "风"])
+
+        await coordinator.applyTranslations([0: "Wind", 1: "Unwanted"], for: input)
+        let translated = await coordinator.projection
+        guard case let .plain(display) = translated.lyrics else { return XCTFail("Expected plain lyrics") }
+        XCTAssertEqual(display.lines.map(\.translations), [["en": "Wind"], ["default": "Leave"]])
+        XCTAssertFalse(display.isSynced)
+    }
+
+    func testReselectingLyricsKeepsTranslationsForTheSameRoundAndSource() async throws {
+        let coordinator = PlaybackCoordinator(lyricsDisplayOptions: .init(translationLanguage: "en"))
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        let original = lyrics("风")
+        try await coordinator.selectManualLyrics(original, provider: .lrclib, serviceToken: "a", for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        await coordinator.applyTranslations([0: "Wind"], for: input)
+
+        try await coordinator.selectManualLyrics(original, provider: .lrclib, serviceToken: "a", for: round)
+        let reselected = await coordinator.projection
+        XCTAssertEqual(reselected.currentLine(at: .distantPast)?.translations, ["en": "Wind"])
+
+        let replacement = lyrics("光")
+        try await coordinator.selectManualLyrics(replacement, provider: .lrclib, serviceToken: "b", for: round)
+        await coordinator.applyTranslations([0: "Late result"], for: input)
+        let changed = await coordinator.projection
+        XCTAssertEqual(changed.lyrics, .timeline(replacement))
+    }
+
     func testRefreshWaitsForTheSameRoundAndRespectsItsBudget() async throws {
         let coordinator = PlaybackCoordinator()
         let connection = await coordinator.connection

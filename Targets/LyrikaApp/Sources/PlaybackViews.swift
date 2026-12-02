@@ -182,7 +182,7 @@ struct PlaybackHomeView: View {
     }
 
     private var miniStatus: String {
-        state.playback.phase == .idle ? "未在播放" : state.selectedSource.title
+        state.playback.phase == .idle ? String(localized: "未在播放") : state.selectedSource.title
     }
 
     private var sourceBanner: some View {
@@ -312,8 +312,8 @@ extension AppState {
             case .authorized: break
             case .notDetermined:
                 return status.requestingAuthorization
-                    ? ("正在等待授权", "hourglass")
-                    : ("连接后即可同步当前曲目", "link.badge.plus")
+                    ? (String(localized: "正在等待授权"), "hourglass")
+                    : (String(localized: "连接后即可同步当前曲目"), "link.badge.plus")
             case .denied: return (String(localized: "Apple Music 访问权限已关闭"), "exclamationmark.circle")
             case .restricted: return (String(localized: "此设备限制了 Apple Music 访问"), "exclamationmark.circle")
             @unknown default: return (String(localized: "Apple Music 权限不可用"), "exclamationmark.circle")
