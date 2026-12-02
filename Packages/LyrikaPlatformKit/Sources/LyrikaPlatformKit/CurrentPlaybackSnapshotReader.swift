@@ -16,14 +16,20 @@ public struct CurrentPlaybackSnapshot: Sendable {
     public var track: MusicTrack? { record.track }
     public var playback: PlaybackState? { record.playback }
     public var lyrics: LyricPresentation { record.lyrics }
+    public var isReconnecting: Bool { record.isReconnecting ?? false }
 
     public func currentLine(at date: Date) -> LyricsLine? {
         guard case let .timeline(timeline) = lyrics,
-              let position = playback?.extrapolatedPosition(at: date) else { return nil }
+              let index = lyricIndex(in: timeline, at: date) else { return nil }
+        return timeline.lines[index]
+    }
+
+    package func lyricIndex(in timeline: Lyrics, at date: Date) -> Int? {
+        guard let position = playback?.extrapolatedPosition(at: date) else { return nil }
         let effective = timeline.effectivePosition(
             position, trackOffsetSeconds: record.trackOffsetSeconds ?? 0, globalDelayMS: record.globalDelayMS ?? 0
         )
-        return timeline.currentLine(at: effective)
+        return timeline.activeLineIndex(at: effective)
     }
 }
 
@@ -54,6 +60,7 @@ package struct SnapshotRecord: Codable, Sendable {
     package let trackOffsetSeconds: TimeInterval?
     package let globalDelayMS: Int?
     package let artworkID: UUID?
+    package let isReconnecting: Bool?
 
     package init(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) {
         schemaVersion = 1
@@ -66,6 +73,7 @@ package struct SnapshotRecord: Codable, Sendable {
         trackOffsetSeconds = projection.trackOffsetSeconds
         globalDelayMS = projection.globalDelayMS
         self.artworkID = artworkID
+        isReconnecting = projection.isReconnecting
     }
 
     package func matches(generation: UInt64, projection: PlaybackProjection, artworkID: UUID?) -> Bool {
@@ -73,6 +81,7 @@ package struct SnapshotRecord: Codable, Sendable {
             && playback == projection.playback && lyrics == projection.lyrics && self.artworkID == artworkID
             && (trackOffsetSeconds ?? 0) == projection.trackOffsetSeconds
             && (globalDelayMS ?? 0) == projection.globalDelayMS
+            && (isReconnecting ?? false) == projection.isReconnecting
     }
 }
 
