@@ -60,6 +60,26 @@ final class PlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(changed.lyrics, .loading)
     }
 
+    func testDisplaySkipsLanguageDetectionWhenReadingsAndTraditionalChineseAreOff() async throws {
+        let coordinator = PlaybackCoordinator(
+            lyricsDisplayOptions: .init(japaneseReadings: false, translationLanguage: "en"),
+            lyricsTextEnhancer: .init(japaneseReadings: { _ in
+                XCTFail("Disabled language enhancements should skip Japanese detection")
+                return []
+            })
+        )
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        await coordinator.applyLyrics(.timeline(lyrics("歌")), for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        await coordinator.applyTranslations([0: "Song"], for: input)
+        let translated = await coordinator.projection
+        XCTAssertEqual(translated.currentLine(at: Date(timeIntervalSince1970: 1))?.translations, ["en": "Song"])
+    }
+
     func testPlainLyricsGenerateOnlyMissingTranslations() async throws {
         let coordinator = PlaybackCoordinator(lyricsDisplayOptions: .init(translationLanguage: "en"))
         let connection = await coordinator.connection

@@ -117,6 +117,7 @@ public actor PlaybackCoordinator {
     private var playbackGeneration: UInt64 = 0
     private var projectionRevision: UInt64 = 0
     private var lastObservationAt: Date?
+    private var lastObservationSequence: UInt64?
     private var sourceTask: Task<Void, Never>?
     private var lookupTask: Task<Void, Never>?
     private var lookupID: UUID?
@@ -230,6 +231,7 @@ public actor PlaybackCoordinator {
         sourceTask?.cancel()
         sourceTask = nil
         lastObservationAt = nil
+        lastObservationSequence = nil
         trackOverride = UserTrackOverride(trackKey: nil)
         projection = PlaybackProjection()
         publish()
@@ -245,12 +247,20 @@ public actor PlaybackCoordinator {
         return connection
     }
 
-    public func receive(_ observation: PlaybackObservation, from connection: PlaybackConnection) {
+    /// Transports with overlapping reads can provide a connection-local sequence
+    /// assigned before each request, independently of the playback position's anchor.
+    public func receive(
+        _ observation: PlaybackObservation, from connection: PlaybackConnection, sequence: UInt64? = nil
+    ) {
         guard connection == self.connection else { return }
         let observedAt = observation.observedAt
         guard observedAt.timeIntervalSince1970.isFinite,
               lastObservationAt.map({ observedAt >= $0 }) ?? true else { return }
         if case let .track(track, _) = observation, track.platform != connection.source.platform { return }
+        if let sequence {
+            guard lastObservationSequence.map({ sequence > $0 }) ?? true else { return }
+            lastObservationSequence = sequence
+        }
         lastObservationAt = observedAt
 
         switch observation {

@@ -70,17 +70,15 @@ struct FloatingLyricsView: View {
     private func currentText(_ line: LyricsLine, at time: TimeInterval, accent: Color) -> Text {
         let text = line.text
         guard let segment = line.activeInlineSegment(at: time),
-              segment.charStart >= 0, segment.charEnd > segment.charStart,
-              let start = text.index(text.startIndex, offsetBy: segment.charStart, limitedBy: text.endIndex),
-              let end = text.index(start, offsetBy: segment.charEnd - segment.charStart, limitedBy: text.endIndex)
+              let range = line.textRange(from: segment.charStart, to: segment.charEnd)
         else { return Text(verbatim: text) }
 
-        var formatted = AttributedString(String(text[..<start]))
-        var active = AttributedString(String(text[start..<end]))
+        var formatted = AttributedString(String(text[..<range.lowerBound]))
+        var active = AttributedString(String(text[range]))
         active.foregroundColor = accent
         active.underlineStyle = .single
         formatted += active
-        formatted += AttributedString(String(text[end...]))
+        formatted += AttributedString(String(text[range.upperBound...]))
         return Text(formatted)
     }
 

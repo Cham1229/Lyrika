@@ -56,14 +56,20 @@ public struct AMLLLyricsProvider: Sendable {
     public func lookup(platform: Platform, rawExternalID: String?) async throws -> Lyrics? {
         guard enabled, let id = rawExternalID, platform.accepts(id: id) else { return nil }
 
+        let started = ContinuousClock.now
         for (index, baseURL) in baseURLs.enumerated() {
             try Task.checkCancellation()
             guard baseURL.scheme?.lowercased() == "https", baseURL.host != nil else {
                 throw LookupError.invalidMirror(baseURL)
             }
             let url = baseURL.appendingPathComponent(platform.directory).appendingPathComponent("\(id).ttml")
-            let request = URLRequest(url: url, timeoutInterval: timeout)
-            let hasMirror = index + 1 < baseURLs.count
+            let elapsed = started.duration(to: .now).components
+            let remaining = timeout - Double(elapsed.seconds) - Double(elapsed.attoseconds) / 1e18
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            let remainingMirrors = baseURLs.count - index
+            // Leave time for each subsequent mirror if the current one times out.
+            let request = URLRequest(url: url, timeoutInterval: remaining / Double(remainingMirrors))
+            let hasMirror = remainingMirrors > 1
             let data: Data
             let response: HTTPURLResponse
             do {

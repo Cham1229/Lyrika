@@ -137,13 +137,18 @@ final class AppState {
     }
 
     func authorizeSpotifyWeb(clientID: String) async {
-        if await spotifyWeb.authorize(clientID: clientID) {
-            await selectPlaybackSource(.spotifyWeb)
+        guard await spotifyWeb.authorize(clientID: clientID) else { return }
+        // An authorization already saved by the session must start its own observation.
+        let activation = actions.enqueue { [self] in
+            await startPlayback()
+            snapshotPublication.setWidgetPremiumNotice(false)
+            await activate(.spotifyWeb)
         }
+        _ = await activation.result
     }
 
     func disconnectSpotifyWeb() async {
-        await spotifyWeb.disconnect()
+        try? await actions.run { [self] in await spotifyWeb.disconnect() }
     }
 
     func appleMusicFavoriteStatus(for track: LyricsEngineKit.MusicTrack) async -> Bool? {

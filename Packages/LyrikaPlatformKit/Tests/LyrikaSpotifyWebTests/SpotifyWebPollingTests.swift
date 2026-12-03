@@ -16,11 +16,8 @@ final class SpotifyWebPollingTests: XCTestCase {
             await script.isPhoneCallActive
         }, now: { testDate })
         let poller = SpotifyWebPoller(api: api) { try await script.sleep($0) }
-        var samples: [PlaybackObservation] = []
-        for await sample in poller.observations(report: { await script.report($0) }) {
-            samples.append(sample)
-        }
-
+        await poller.poll { await script.receive($0) }
+        let samples = await script.samples
         let requests = await http.requests
         let delays = await script.delays
         let failures = await script.failures
@@ -40,11 +37,8 @@ final class SpotifyWebPollingTests: XCTestCase {
             await script.isPhoneCallActive
         }, now: { testDate })
         let poller = SpotifyWebPoller(api: api) { try await script.sleep($0) }
-        var samples: [PlaybackObservation] = []
-        for await sample in poller.observations(report: { await script.report($0) }) {
-            samples.append(sample)
-        }
-
+        await poller.poll { await script.receive($0) }
+        let samples = await script.samples
         let delays = await script.delays
         let failures = await script.failures
         XCTAssertEqual(delays, [15, 8])
@@ -59,11 +53,8 @@ final class SpotifyWebPollingTests: XCTestCase {
         let session = SpotifyWebSession(http: http, store: MemoryCredentialStore(testCredentials()), now: { testDate })
         let api = SpotifyWebAPI(http: http, session: session, now: { testDate })
         let poller = SpotifyWebPoller(api: api) { try await script.sleep($0) }
-        var samples: [PlaybackObservation] = []
-        for await sample in poller.observations(report: { await script.report($0) }) {
-            samples.append(sample)
-        }
-
+        await poller.poll { await script.receive($0) }
+        let samples = await script.samples
         let delays = await script.delays
         let failures = await script.failures
         XCTAssertEqual(delays, [15, 8])
@@ -78,10 +69,36 @@ final class SpotifyWebPollingTests: XCTestCase {
         let session = SpotifyWebSession(http: http, store: MemoryCredentialStore(testCredentials()), now: { testDate })
         let api = SpotifyWebAPI(http: http, session: session, now: { testDate })
         let poller = SpotifyWebPoller(api: api) { try await script.sleep($0) }
-        let observations = poller.observations(isForeground: { await script.isInForeground })
-        for await _ in observations {}
+        await poller.poll(isForeground: { await script.isInForeground }) { _ in true }
         let delays = await script.delays
         XCTAssertEqual(delays, [12, 5, 8, 15])
+    }
+
+    func testAuthorizationFailureStopsPollingOnlyWhenAccepted() async {
+        for accepted in [true, false] {
+            let script = PollScript()
+            let http = RecordingHTTPClient { _ in throw SpotifyWebError.reauthorizationRequired }
+            let session = SpotifyWebSession(
+                http: http, store: MemoryCredentialStore(testCredentials()), now: { testDate }
+            )
+            let api = SpotifyWebAPI(http: http, session: session, now: { testDate })
+            let poller = SpotifyWebPoller(api: api) {
+                try await script.sleep($0)
+                throw CancellationError()
+            }
+
+            await poller.poll { read in
+                guard case let .failure(error) = read.result else {
+                    XCTFail("Expected an authorization failure")
+                    return true
+                }
+                XCTAssertEqual(error as? SpotifyWebError, .reauthorizationRequired)
+                return accepted
+            }
+
+            let delays = await script.delays
+            XCTAssertEqual(delays, accepted ? [] : [8])
+        }
     }
 
     func testSwitchingSourceCancelsInFlightReadAndIgnoresItsResult() async throws {
@@ -102,11 +119,21 @@ final class SpotifyWebPollingTests: XCTestCase {
         let poller = SpotifyWebPoller(api: api)
         let coordinator = PlaybackCoordinator()
 
-        await coordinator.selectSource(.spotifyWeb) { poller.observations() }
+        let connection = await coordinator.selectSource(.spotifyWeb)
+        let observation = Task {
+            await poller.poll { read in
+                if let sample = try? read.result.get() {
+                    await coordinator.receive(sample, from: connection, sequence: read.sequence)
+                }
+                return true
+            }
+        }
         await fulfillment(of: [started], timeout: 3)
+        observation.cancel()
         await coordinator.selectSource(.appleMusic)
         await fulfillment(of: [cancelled], timeout: 3)
         await gate.release()
+        await observation.value
 
         let projection = await coordinator.projection
         XCTAssertEqual(projection.phase, .coldSyncing)
@@ -114,12 +141,49 @@ final class SpotifyWebPollingTests: XCTestCase {
         let requests = await http.requests
         XCTAssertEqual(requests.count, 1)
     }
+
+    func testSlowPollCannotReplaceTrackConfirmedByNewerExplicitRefresh() async throws {
+        let pollStarted = expectation(description: "The old poll is in flight")
+        let script = OverlappingReadScript()
+        let http = RecordingHTTPClient { _ in
+            await script.respond(whenPollStarts: { pollStarted.fulfill() })
+        }
+        let session = SpotifyWebSession(http: http, store: MemoryCredentialStore(testCredentials()), now: { testDate })
+        let api = SpotifyWebAPI(http: http, session: session, now: { testDate })
+        let poller = SpotifyWebPoller(api: api) { _ in throw CancellationError() }
+        let coordinator = PlaybackCoordinator()
+        let connection = await coordinator.selectSource(.spotifyWeb)
+        let observation = Task {
+            await poller.poll { read in
+                if let sample = try? read.result.get() {
+                    await coordinator.receive(sample, from: connection, sequence: read.sequence)
+                }
+                return true
+            }
+        }
+        await fulfillment(of: [pollStarted], timeout: 3)
+
+        let refresh = await poller.read()
+        if let sample = try? refresh.result.get() {
+            await coordinator.receive(sample, from: connection, sequence: refresh.sequence)
+        }
+        let latest = await coordinator.projection
+        XCTAssertEqual(latest.track?.title, "New track")
+        XCTAssertEqual(latest.playback?.observedAt, testDate)
+
+        await script.releasePoll()
+        await observation.value
+        let afterLatePoll = await coordinator.projection
+        XCTAssertEqual(afterLatePoll.track, latest.track)
+        XCTAssertEqual(afterLatePoll.round, latest.round)
+    }
 }
 
 private actor PhoneCallPollScript {
     private var requests = 0
     private(set) var delays: [TimeInterval] = []
-    private(set) var failures: [SpotifyWebError] = []
+    private(set) var failures: [Error] = []
+    private(set) var samples: [PlaybackObservation] = []
 
     private(set) var isPhoneCallActive = true
 
@@ -146,9 +210,30 @@ private actor PhoneCallPollScript {
         if delays.count == 2 { throw CancellationError() }
     }
 
-    func report(_ error: SpotifyWebError?) {
-        if let error { failures.append(error) }
+    func receive(_ read: SpotifyWebPoller.Read) -> Bool {
+        switch read.result {
+        case let .success(sample): samples.append(sample)
+        case let .failure(error): failures.append(error)
+        }
+        return true
     }
+}
+
+private actor OverlappingReadScript {
+    private let gate = RequestGate()
+    private var requests = 0
+
+    func respond(whenPollStarts: @Sendable () -> Void) async -> RecordingHTTPClient.Reply {
+        requests += 1
+        if requests == 1 {
+            whenPollStarts()
+            await gate.waitForRelease()
+            return (200, [:], #"{"is_playing":true,"progress_ms":1000,"item":{"type":"track","id":"old","name":"Old track"}}"#)
+        }
+        return (200, [:], #"{"is_playing":true,"progress_ms":2000,"item":{"type":"track","id":"new","name":"New track"}}"#)
+    }
+
+    func releasePoll() async { await gate.release() }
 }
 
 private actor PollScript {

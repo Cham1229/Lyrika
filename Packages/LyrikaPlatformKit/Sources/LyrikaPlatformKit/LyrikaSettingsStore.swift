@@ -12,6 +12,7 @@ public struct LyrikaSettingsStore {
     private static let carPlayAvoidOverlapKey = "lyrika.v1.la.carPlayAvoidOverlap"
     private static let sourceKey = "lyrika.v1.playbackSource"
     private static let widgetPremiumNoticeKey = "lyrika.v1.widget.showNotPremiumToast"
+    private static let remoteLyricsPolicyURLKey = "lyrika.v1.lyrics.policyURL"
     public static let diagnosticTimestampKey = "lyrika.v1.debugOverlayEnabled"
     public static let skippedAppleMusicOnboardingKey = "lyrika.v1.skippedAppleMusicOnboarding"
 
@@ -48,6 +49,11 @@ public struct LyrikaSettingsStore {
     public var showsWidgetPremiumNotice: Bool {
         get { defaults.bool(forKey: Self.widgetPremiumNoticeKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.widgetPremiumNoticeKey) }
+    }
+
+    public var remoteLyricsPolicyURL: String? {
+        get { defaults.string(forKey: Self.remoteLyricsPolicyURLKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.remoteLyricsPolicyURLKey) }
     }
 
     public var liveLyricsEnabled: Bool {

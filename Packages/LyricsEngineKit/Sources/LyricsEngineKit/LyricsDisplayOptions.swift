@@ -49,7 +49,10 @@ public struct LyricsTextEnhancer: Sendable {
 
     private func display(_ line: LyricsLine, options: LyricsDisplayOptions, translation: String? = nil) -> LyricsLine {
         guard !line.isFilteredOut else { return line }
-        let readings = line.furigana.isEmpty ? japaneseReadings(line.text) : line.furigana
+        var readings = line.furigana
+        if readings.isEmpty, options.japaneseReadings || options.traditionalChinese {
+            readings = japaneseReadings(line.text)
+        }
         let text = options.traditionalChinese && readings.isEmpty ? traditionalChinese(line.text) : line.text
         let preservesOffsets = text.count == line.text.count
         var translations = line.translations

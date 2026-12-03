@@ -51,10 +51,14 @@ struct LyrikaApp: App {
 @MainActor
 final class LyrikaRuntime {
     static let shared = LyrikaRuntime()
+    private static let defaultPolicyURL = URL(
+        string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/main/config/lyrics-config.v1.json"
+    )!
 
     let state: AppState
     private let configRepository: ConfigRepository?
     private let configRefresher: ConfigRefresher?
+    private let configRefreshQueue = AppActionQueue()
 
     private init() {
         let acceptanceLogger = AcceptanceLogger()
@@ -99,18 +103,46 @@ final class LyrikaRuntime {
     }
 
     func refreshLyricsPolicy() async {
-        guard let configRefresher,
-              let endpoint = URL(string: "https://raw.githubusercontent.com/Cham1229/Lyrika/refs/heads/main/config/lyrics-config.v1.json") else { return }
+        try? await refreshLyricsPolicy(applying: nil)
+    }
+
+    /// A provided empty string restores the default endpoint. Nil refreshes the saved setting.
+    func refreshLyricsPolicy(applying editedURL: String?) async throws {
+        try await configRefreshQueue.run { [self] in
+            let settings = LyrikaSettingsStore.current
+            let text = (editedURL ?? settings.remoteLyricsPolicyURL ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let endpoint = text.isEmpty ? Self.defaultPolicyURL : try Self.policyURL(from: text)
+            if editedURL != nil { settings.remoteLyricsPolicyURL = text.isEmpty ? nil : text }
+            try await fetchLyricsPolicy(from: endpoint)
+        }
+    }
+
+    static func policyURL(from text: String) throws -> URL {
+        guard let url = URL(string: text, encodingInvalidCharacters: false),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil, parts.fragment == nil else {
+            throw ConfigRefresher.RefreshError.insecureURL
+        }
+        return url
+    }
+
+    private func fetchLyricsPolicy(from endpoint: URL) async throws {
+        guard let configRefresher else { throw ConfigRefresher.RefreshError.missingCacheDirectory }
         do {
             try await configRefresher.refresh(from: endpoint)
-            state.lyricsReportingEnabled = configRepository?.snapshot().featureFlags.enableErrorReporting == true
-            if let revision = configRepository?.snapshot().configRevision {
+            let policy = configRepository?.snapshot()
+            state.lyricsReportingEnabled = policy?.featureFlags.enableErrorReporting == true
+            if let revision = policy?.configRevision {
                 configLogger.info("event=config_refreshed revision=\(revision)")
             }
         } catch {
-            guard !Task.isCancelled else { return }
-            let problem = error as NSError
-            configLogger.error("event=config_refresh_failed domain=\(problem.domain, privacy: .public) code=\(problem.code)")
+            if !Task.isCancelled {
+                let problem = error as NSError
+                configLogger.error("event=config_refresh_failed domain=\(problem.domain, privacy: .public) code=\(problem.code)")
+            }
+            throw error
         }
     }
 }

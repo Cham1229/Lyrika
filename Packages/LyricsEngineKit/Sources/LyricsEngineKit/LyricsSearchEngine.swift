@@ -400,7 +400,10 @@ private struct SearchSource: Sendable {
         deadline sourceDeadline: ContinuousClock.Instant, hardDeadline: ContinuousClock.Instant,
         output: AsyncStream<SearchEvent>.Continuation
     ) async {
-        let budget = SourceSearchBudget(sourceDeadline: sourceDeadline, hardDeadline: hardDeadline)
+        let budget = SourceSearchBudget(
+            sourceDeadline: direct ? min(sourceDeadline, hardDeadline) : sourceDeadline,
+            hardDeadline: hardDeadline
+        )
         func emit(_ lyrics: Lyrics, score: Double) throws {
             _ = try budget.remainingTime()
             guard lyrics.lines.contains(where: { !$0.isFilteredOut && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),

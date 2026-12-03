@@ -1,9 +1,15 @@
 import Foundation
 import LyricsEngineKit
 
-public struct SpotifyWebPoller: Sendable {
+public actor SpotifyWebPoller {
+    public struct Read: Sendable {
+        public let sequence: UInt64
+        public let result: Result<PlaybackObservation, Error>
+    }
+
     private let api: SpotifyWebAPI
     private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private var sequence: UInt64 = 0
 
     public init(
         api: SpotifyWebAPI,
@@ -15,51 +21,46 @@ public struct SpotifyWebPoller: Sendable {
         self.sleep = sleep
     }
 
-    /// The coordinator owns the stream. Switching away terminates it and cancels the active HTTP read.
-    public func observations(
-        isForeground: @escaping @Sendable () async -> Bool = { true },
-        report: @escaping @Sendable (SpotifyWebError?) async -> Void = { _ in },
-        reportRateLimit: @escaping @Sendable (TimeInterval) async -> Void = { _ in }
-    ) -> AsyncStream<PlaybackObservation> {
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: PlaybackObservation.self, bufferingPolicy: .bufferingNewest(1)
-        )
-        let task = Task {
-            defer { continuation.finish() }
-            while !Task.isCancelled {
-                let delay: TimeInterval
-                do {
-                    let sample = try await api.playback()
-                    try Task.checkCancellation()
-                    await report(nil)
-                    try Task.checkCancellation()
-                    continuation.yield(sample)
-                    delay = await isForeground() ? foregroundInterval(for: sample) : 15
-                } catch is CancellationError {
-                    return
-                } catch let error as URLError where error.code == .callIsActive {
-                    // Let the phone call own the connection. Keep the last confirmed playback state.
-                    delay = 15
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    let problem = error as? SpotifyWebError ?? .networkUnavailable
-                    if case let .rateLimited(retryAfter) = problem {
-                        await reportRateLimit(retryAfter)
-                        delay = retryAfter
-                    } else {
-                        await report(problem)
-                        guard !Task.isCancelled else { return }
-                        if problem == .reauthorizationRequired { return }
-                        continuation.yield(.unavailable(observedAt: api.now()))
-                        delay = await isForeground() ? 8 : 15
-                    }
-                }
-                do { try await sleep(delay) }
-                catch { return }
-            }
+    /// Polling and explicit refreshes share the same order, assigned before either suspends for HTTP.
+    public func read() async -> Read {
+        sequence += 1
+        let order = sequence
+        do {
+            return Read(sequence: order, result: .success(try await api.playback()))
+        } catch {
+            return Read(sequence: order, result: .failure(error))
         }
-        continuation.onTermination = { _ in task.cancel() }
-        return stream
+    }
+
+    /// Cancel the owning task on a source switch to cancel the active request and sleep.
+    public func poll(
+        isForeground: @escaping @Sendable () async -> Bool = { true },
+        receive: @escaping @Sendable (Read) async -> Bool
+    ) async {
+        while !Task.isCancelled {
+            let read = await read()
+            guard !Task.isCancelled else { return }
+            let delay: TimeInterval
+            switch read.result {
+            case let .success(sample):
+                _ = await receive(read)
+                delay = await isForeground() ? foregroundInterval(for: sample) : 15
+            case .failure(is CancellationError):
+                return
+            case let .failure(error as URLError) where error.code == .callIsActive:
+                // Let the phone call own the connection. Keep the last confirmed playback state.
+                delay = 15
+            case let .failure(error):
+                let accepted = await receive(read)
+                switch error as? SpotifyWebError {
+                case .reauthorizationRequired where accepted: return
+                case let .rateLimited(retryAfter): delay = retryAfter
+                default: delay = await isForeground() ? 8 : 15
+                }
+            }
+            do { try await sleep(delay) }
+            catch { return }
+        }
     }
 
     private func foregroundInterval(for observation: PlaybackObservation) -> TimeInterval {

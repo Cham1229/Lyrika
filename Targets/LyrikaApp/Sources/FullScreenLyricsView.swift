@@ -85,19 +85,17 @@ struct FullScreenLyricsView: View {
     private func mainText(_ line: LyricsLine, isCurrent: Bool) -> Text {
         let text = line.text
         guard highlightsWords, isCurrent, let segment = line.activeInlineSegment(at: effectiveTime),
-              segment.charStart >= 0, segment.charEnd > segment.charStart,
-              let start = text.index(text.startIndex, offsetBy: segment.charStart, limitedBy: text.endIndex),
-              let end = text.index(start, offsetBy: segment.charEnd - segment.charStart, limitedBy: text.endIndex)
+              let range = line.textRange(from: segment.charStart, to: segment.charEnd)
         else {
             return Text(verbatim: text)
         }
 
-        var formatted = AttributedString(String(text[..<start]))
-        var active = AttributedString(String(text[start..<end]))
+        var formatted = AttributedString(String(text[..<range.lowerBound]))
+        var active = AttributedString(String(text[range]))
         active.foregroundColor = accent
         if contrast == .increased { active.underlineStyle = .single }
         formatted += active
-        formatted += AttributedString(String(text[end...]))
+        formatted += AttributedString(String(text[range.upperBound...]))
         return Text(formatted)
     }
 
@@ -123,11 +121,9 @@ struct FullScreenLyricsView: View {
 
     private func annotatedReadings(for line: LyricsLine) -> String {
         line.furigana.compactMap { annotation in
-            guard annotation.charStart >= 0, annotation.charEnd > annotation.charStart,
-                  let start = line.text.index(line.text.startIndex, offsetBy: annotation.charStart, limitedBy: line.text.endIndex),
-                  let end = line.text.index(start, offsetBy: annotation.charEnd - annotation.charStart, limitedBy: line.text.endIndex)
+            guard let range = line.textRange(from: annotation.charStart, to: annotation.charEnd)
             else { return nil }
-            return "\(line.text[start..<end])（\(annotation.content)）"
+            return "\(line.text[range])（\(annotation.content)）"
         }.joined(separator: " ")
     }
 }
