@@ -14,7 +14,9 @@ final class SpotifyWebPlayback {
     private let poller: SpotifyWebPoller
     private let phoneCall: PhoneCallState
     private let authentication = SpotifyWebAuthentication()
+    @ObservationIgnored private var observation: Task<Void, Never>?
     private var observationID: UUID?
+    private var lastReadSequence: UInt64 = 0
     private var isForeground = false
     private var retryAfterUptime: TimeInterval = 0
     private var pollIssue: SpotifyWebError?
@@ -28,7 +30,7 @@ final class SpotifyWebPlayback {
 
     var statusMessage: String? {
         pollIssue.map { Self.message(for: $0) } ?? controlIssue
-            ?? (requiresPremium ? "Spotify 播控需要 Premium，仍会同步当前播放。" : nil)
+            ?? (requiresPremium ? Self.message(for: SpotifyWebError.premiumRequired) : nil)
     }
 
     init(coordinator: PlaybackCoordinator, authorizationReturned: @escaping @MainActor () -> Void = {}) {
@@ -50,6 +52,10 @@ final class SpotifyWebPlayback {
         poller = SpotifyWebPoller(api: api)
     }
 
+    deinit {
+        observation?.cancel()
+    }
+
     func setPhoneCallActive(_ active: Bool) {
         phoneCall.isActive = active
     }
@@ -59,24 +65,25 @@ final class SpotifyWebPlayback {
     }
 
     func start() async {
+        stop()
         let id = UUID()
         observationID = id
-        pollIssue = nil
-        controlIssue = nil
-        await coordinator.selectSource(.spotifyWeb) { [weak self, poller] in
-            poller.observations(isForeground: { [weak self] in
+        let connection = await coordinator.selectSource(.spotifyWeb)
+        guard observationID == id else { return }
+        observation = Task { [weak self, poller] in
+            await poller.poll(isForeground: { [weak self] in
                 await self?.isForeground ?? false
-            }, report: { [weak self] problem in
-                await self?.report(problem, for: id)
-            }, reportRateLimit: { [weak self] delay in
-                await self?.reportRateLimit(delay, for: id)
+            }, receive: { [weak self] read in
+                await self?.publish(read, from: connection, for: id) ?? false
             })
         }
     }
 
-    /// Call from the app's source switch before selecting the next coordinator transport.
     func stop() {
         observationID = nil
+        observation?.cancel()
+        observation = nil
+        lastReadSequence = 0
         pollIssue = nil
         controlIssue = nil
     }
@@ -97,6 +104,8 @@ final class SpotifyWebPlayback {
                 await authorizationReturned()
                 return callback
             }
+            // Retire reads from the previous authorization before resuming the app's source queue.
+            stop()
             self.clientID = try await session.clientID
             requiresPremium = false
             return true
@@ -116,22 +125,12 @@ final class SpotifyWebPlayback {
         let connection = await coordinator.connection
         guard connection.source == .spotifyWeb, let id = observationID else { throw CancellationError() }
         try checkRateLimit()
-        do {
-            let observation = try await api.playback()
-            try Task.checkCancellation()
-            guard observationID == id else { throw CancellationError() }
-            report(nil, for: id)
-            await coordinator.receive(observation, from: connection)
-        } catch {
-            if let problem = error as? SpotifyWebError {
-                if case let .rateLimited(delay) = problem {
-                    reportRateLimit(delay, for: id)
-                } else {
-                    report(problem, for: id)
-                }
-            }
-            throw error
-        }
+        let read = await poller.read()
+        try Task.checkCancellation()
+        guard observationID == id else { throw CancellationError() }
+        let accepted = await publish(read, from: connection, for: id)
+        _ = try read.result.get()
+        guard accepted, observationID == id else { throw CancellationError() }
     }
 
     func disconnect() async {
@@ -193,19 +192,19 @@ final class SpotifyWebPlayback {
 
     static func message(for error: Error) -> String {
         switch error as? SpotifyWebError {
-        case .missingClientID: return "请输入 Spotify Client ID。"
-        case .authorizationInProgress: return "Spotify 授权正在进行。"
-        case .authorizationUnavailable: return "无法打开 Spotify 授权页面。"
-        case .authorizationDenied: return "Spotify 授权未获批准。"
-        case .invalidCallback: return "Spotify 授权回调校验失败，请重新授权。"
-        case .credentialStorage: return "无法访问 Spotify 凭据，请解锁设备后重试。"
-        case .reauthorizationRequired: return "请在设置中重新授权 Spotify 完整模式。"
-        case .premiumRequired: return "Spotify 播控需要 Premium，仍会同步当前播放。"
-        case .forbidden: return "Spotify 拒绝了请求，请检查应用访问权限。"
-        case .noActiveDevice: return "请先在 Spotify 打开一个播放设备。"
-        case .unsupportedTrack: return "这首曲目无法通过 Spotify 收藏。"
-        case .rateLimited: return "Spotify 请求过多，请稍后重试。"
-        default: return "暂时无法连接 Spotify，请稍后重试。"
+        case .missingClientID: return String(localized: "请输入 Spotify Client ID。")
+        case .authorizationInProgress: return String(localized: "Spotify 授权正在进行。")
+        case .authorizationUnavailable: return String(localized: "无法打开 Spotify 授权页面。")
+        case .authorizationDenied: return String(localized: "Spotify 授权未获批准。")
+        case .invalidCallback: return String(localized: "Spotify 授权回调校验失败，请重新授权。")
+        case .credentialStorage: return String(localized: "无法访问 Spotify 凭据，请解锁设备后重试。")
+        case .reauthorizationRequired: return String(localized: "请在设置中重新授权 Spotify 完整模式。")
+        case .premiumRequired: return String(localized: "Spotify 播控需要 Premium，仍会同步当前播放。")
+        case .forbidden: return String(localized: "Spotify 拒绝了请求，请检查应用访问权限。")
+        case .noActiveDevice: return String(localized: "请先在 Spotify 打开一个播放设备。")
+        case .unsupportedTrack: return String(localized: "这首曲目无法通过 Spotify 收藏。")
+        case .rateLimited: return String(localized: "Spotify 请求过多，请稍后重试。")
+        default: return String(localized: "暂时无法连接 Spotify，请稍后重试。")
         }
     }
 
@@ -214,6 +213,31 @@ final class SpotifyWebPlayback {
         let currentTrack = await coordinator.projection.track
         return !Task.isCancelled && self.observationID == observationID
             && source == .spotifyWeb && currentTrack?.dedupKey == track.dedupKey
+    }
+
+    private func publish(
+        _ read: SpotifyWebPoller.Read, from connection: PlaybackConnection, for id: UUID
+    ) async -> Bool {
+        guard observationID == id, !Task.isCancelled, read.sequence > lastReadSequence else { return false }
+        switch read.result {
+        case let .success(sample):
+            lastReadSequence = read.sequence
+            report(nil, for: id)
+            await coordinator.receive(sample, from: connection, sequence: read.sequence)
+        case .failure(is CancellationError):
+            break
+        case let .failure(error as URLError) where error.code == .callIsActive:
+            break
+        case let .failure(error):
+            lastReadSequence = read.sequence
+            let problem = error as? SpotifyWebError ?? .networkUnavailable
+            if case let .rateLimited(delay) = problem {
+                reportRateLimit(delay, for: id)
+            } else {
+                report(problem, for: id)
+            }
+        }
+        return true
     }
 
     private func report(_ problem: SpotifyWebError?, for id: UUID) {

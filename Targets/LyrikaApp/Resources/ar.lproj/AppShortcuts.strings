@@ -1,0 +1,6 @@
+"在${applicationName}开启实时歌词" = "ابدأ الكلمات المباشرة في ${applicationName}";
+"在${applicationName}关闭实时歌词" = "أوقف الكلمات المباشرة في ${applicationName}";
+"在${applicationName}开启悬浮歌词" = "ابدأ الكلمات العائمة في ${applicationName}";
+"在${applicationName}关闭悬浮歌词" = "أوقف الكلمات العائمة في ${applicationName}";
+"在${applicationName}刷新歌词" = "حدّث الكلمات في ${applicationName}";
+"打开${applicationName}" = "افتح ${applicationName}";

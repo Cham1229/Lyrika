@@ -3,6 +3,128 @@ import XCTest
 import LyricsEngineKit
 
 final class PlaybackCoordinatorTests: XCTestCase {
+    func testCarPlayDelayDoesNotReplaceTheSavedGlobalDelay() async {
+        let coordinator = PlaybackCoordinator(globalDelayMS: 400)
+        let connection = await coordinator.connection
+        let instant = Date(timeIntervalSince1970: 1)
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let normal = await coordinator.projection
+        await coordinator.setCarPlayDelayOverrideMS(-600)
+        let inCar = await coordinator.projection
+        await coordinator.setGlobalDelayMS(1_200)
+        let stillInCar = await coordinator.projection
+        await coordinator.setCarPlayDelayOverrideMS(nil)
+        let disconnected = await coordinator.projection
+
+        XCTAssertEqual(normal.round, disconnected.round)
+        let baseline = normal.effectiveLyricPosition(at: instant) ?? .nan
+        XCTAssertEqual(inCar.effectiveLyricPosition(at: instant) ?? .nan, baseline - 1, accuracy: 0.001)
+        XCTAssertEqual(stillInCar.globalDelayMS, -600)
+        XCTAssertEqual(disconnected.globalDelayMS, 1_200)
+    }
+
+    func testDisplayOptionsPreserveTimingAndRejectLateTranslations() async throws {
+        let options = LyricsDisplayOptions(traditionalChinese: true, translationLanguage: "en")
+        let coordinator = PlaybackCoordinator(lyricsDisplayOptions: options, lyricsTextEnhancer: .init(
+            traditionalChinese: { $0.replacingOccurrences(of: "风", with: "風") }
+        ))
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        let timing = InlineTimeSegment(charStart: 0, charEnd: 1, startTime: 2, duration: 1)
+        let content = Lyrics(lines: [
+            LyricsLine(index: 0, startTime: 2, text: "风", inlineSegments: [timing]),
+            LyricsLine(index: 1, startTime: 4, text: "去", translations: ["default": "Leave"])
+        ])
+        await coordinator.applyLyrics(.timeline(content), for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        XCTAssertEqual(input.requests, [0: "风"])
+
+        await coordinator.applyTranslations([0: "Wind", 1: "Unwanted"], for: input)
+        let translated = await coordinator.projection
+        guard case let .timeline(display) = translated.lyrics else { return XCTFail("Expected a timeline") }
+        XCTAssertEqual(display.lines[0].text, "風")
+        XCTAssertEqual(display.lines[0].inlineSegments, [timing])
+        XCTAssertEqual(display.lines[0].translations, ["en": "Wind"])
+        XCTAssertEqual(display.lines[1].translations, ["default": "Leave"])
+
+        await coordinator.setLyricsDisplayOptions(.init())
+        let original = await coordinator.projection
+        XCTAssertEqual(original.lyrics, .timeline(content))
+        await coordinator.setLyricsDisplayOptions(options)
+        await coordinator.receive(observation("B", at: 2), from: connection)
+        await coordinator.applyTranslations([0: "Late result"], for: input)
+        let changed = await coordinator.projection
+        XCTAssertEqual(changed.lyrics, .loading)
+    }
+
+    func testDisplaySkipsLanguageDetectionWhenReadingsAndTraditionalChineseAreOff() async throws {
+        let coordinator = PlaybackCoordinator(
+            lyricsDisplayOptions: .init(japaneseReadings: false, translationLanguage: "en"),
+            lyricsTextEnhancer: .init(japaneseReadings: { _ in
+                XCTFail("Disabled language enhancements should skip Japanese detection")
+                return []
+            })
+        )
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        await coordinator.applyLyrics(.timeline(lyrics("歌")), for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        await coordinator.applyTranslations([0: "Song"], for: input)
+        let translated = await coordinator.projection
+        XCTAssertEqual(translated.currentLine(at: Date(timeIntervalSince1970: 1))?.translations, ["en": "Song"])
+    }
+
+    func testPlainLyricsGenerateOnlyMissingTranslations() async throws {
+        let coordinator = PlaybackCoordinator(lyricsDisplayOptions: .init(translationLanguage: "en"))
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        let content = Lyrics(format: .plain, lines: [
+            LyricsLine(index: 0, startTime: 0, text: "风"),
+            LyricsLine(index: 1, startTime: 0, text: "去", translations: ["default": "Leave"])
+        ])
+        await coordinator.applyLyrics(.plain(content), for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        XCTAssertEqual(input.requests, [0: "风"])
+
+        await coordinator.applyTranslations([0: "Wind", 1: "Unwanted"], for: input)
+        let translated = await coordinator.projection
+        guard case let .plain(display) = translated.lyrics else { return XCTFail("Expected plain lyrics") }
+        XCTAssertEqual(display.lines.map(\.translations), [["en": "Wind"], ["default": "Leave"]])
+        XCTAssertFalse(display.isSynced)
+    }
+
+    func testReselectingLyricsKeepsTranslationsForTheSameRoundAndSource() async throws {
+        let coordinator = PlaybackCoordinator(lyricsDisplayOptions: .init(translationLanguage: "en"))
+        let connection = await coordinator.connection
+        await coordinator.receive(observation("A", at: 1), from: connection)
+        let first = await coordinator.projection
+        let round = try XCTUnwrap(first.round)
+        let original = lyrics("风")
+        try await coordinator.selectManualLyrics(original, provider: .lrclib, serviceToken: "a", for: round)
+        let request = await coordinator.translationInput
+        let input = try XCTUnwrap(request)
+        await coordinator.applyTranslations([0: "Wind"], for: input)
+
+        try await coordinator.selectManualLyrics(original, provider: .lrclib, serviceToken: "a", for: round)
+        let reselected = await coordinator.projection
+        XCTAssertEqual(reselected.currentLine(at: .distantPast)?.translations, ["en": "Wind"])
+
+        let replacement = lyrics("光")
+        try await coordinator.selectManualLyrics(replacement, provider: .lrclib, serviceToken: "b", for: round)
+        await coordinator.applyTranslations([0: "Late result"], for: input)
+        let changed = await coordinator.projection
+        XCTAssertEqual(changed.lyrics, .timeline(replacement))
+    }
+
     func testRefreshWaitsForTheSameRoundAndRespectsItsBudget() async throws {
         let coordinator = PlaybackCoordinator()
         let connection = await coordinator.connection

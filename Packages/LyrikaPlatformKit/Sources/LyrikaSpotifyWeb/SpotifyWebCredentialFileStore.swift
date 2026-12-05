@@ -1,4 +1,5 @@
 import Foundation
+import LyrikaPlatformKit
 
 public struct SpotifyWebCredentialFileStore: SpotifyWebCredentialStore {
     private let file: URL?
@@ -14,7 +15,8 @@ public struct SpotifyWebCredentialFileStore: SpotifyWebCredentialStore {
     public func load() throws -> SpotifyWebCredentials? {
         guard let file else { return try legacyKeychain.load() }
         do {
-            return try JSONDecoder().decode(SpotifyWebCredentials.self, from: Data(contentsOf: file))
+            let data = try CoordinatedFile.access(file, as: .read) { try Data(contentsOf: $0) }
+            return try JSONDecoder().decode(SpotifyWebCredentials.self, from: data)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             guard let credentials = try legacyKeychain.load() else { return nil }
             try save(credentials)
@@ -36,7 +38,10 @@ public struct SpotifyWebCredentialFileStore: SpotifyWebCredentialStore {
         try folder.setResourceValues(resources)
         options.insert(.completeFileProtectionUntilFirstUserAuthentication)
         #endif
-        try JSONEncoder().encode(credentials).write(to: file, options: options)
+        let data = try JSONEncoder().encode(credentials)
+        try CoordinatedFile.access(file, as: .replace) {
+            try data.write(to: $0, options: options)
+        }
     }
 
     public func clear() throws {
@@ -44,7 +49,9 @@ public struct SpotifyWebCredentialFileStore: SpotifyWebCredentialStore {
         try legacyKeychain.clear()
         guard let file else { return }
         do {
-            try FileManager.default.removeItem(at: file)
+            try CoordinatedFile.access(file, as: .delete) {
+                try FileManager.default.removeItem(at: $0)
+            }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return
         }

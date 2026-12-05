@@ -1,3 +1,4 @@
+import LyrikaPlatformKit
 import MusicKit
 import SwiftUI
 import UIKit
@@ -10,7 +11,7 @@ struct AppleMusicAccessRow: View {
     var body: some View {
         switch state.appleMusicStatus.authorization {
         case .authorized:
-            LabeledContent("Apple Music", value: "已授权")
+            LabeledContent("Apple Music", value: String(localized: "已授权"))
         case .notDetermined:
             Button("连接 Apple Music") {
                 Task { await state.requestAppleMusicAuthorization() }
@@ -39,19 +40,20 @@ struct PlaybackSettingsView: View {
     var body: some View {
         Form {
             FullscreenLyricsSettingsSection()
+            LyricsLanguageSettingsSection()
             Section {
                 NavigationLink {
                     AppleMusicConnectionSettingsView(state: state)
                 } label: {
                     sourceRow("Apple Music", icon: "music.note", selected: state.selectedSource == .appleMusic,
-                              detail: state.appleMusicStatus.isAuthorized ? "已授权" : "待连接")
+                              detail: state.appleMusicStatus.isAuthorized ? String(localized: "已授权") : String(localized: "待连接"))
                 }
                 NavigationLink {
                     SpotifyConnectionSettingsView(state: state)
                 } label: {
                     let selected = state.selectedSource != .appleMusic
                     sourceRow("Spotify", icon: "speaker.wave.2", selected: selected,
-                              detail: selected ? state.selectedSource.title : "选择连接方式")
+                              detail: selected ? state.selectedSource.title : String(localized: "选择连接方式"))
                 }
             } header: {
                 Text("连接音乐")
@@ -70,8 +72,10 @@ struct PlaybackSettingsView: View {
                     CustomHTTPProviderSettingsView()
                 }
             }
+            RemoteLyricsPolicySettingsSection()
             GlobalLyricsDelaySettingsSection(state: state)
             LyricsSearchSettingsSection(state: state)
+            LyricsReportSettingsSection(featureEnabled: state.lyricsReportingEnabled)
             AcceptanceDiagnosticsSection(state: state)
             Section("帮助与关于") {
                 NavigationLink("使用帮助") { PlaybackHelpView() }
@@ -102,6 +106,48 @@ struct PlaybackSettingsView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor
+private struct RemoteLyricsPolicySettingsSection: View {
+    @State private var endpoint = LyrikaSettingsStore.current.remoteLyricsPolicyURL ?? ""
+    @State private var isRefreshing = false
+    @State private var status: LocalizedStringKey?
+
+    var body: some View {
+        Section("远程歌词配置") {
+            TextField("配置地址（留空使用默认地址）", text: $endpoint)
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .disabled(isRefreshing)
+                .onChange(of: endpoint) { _, _ in status = nil }
+            Button("保存并立即刷新") {
+                isRefreshing = true
+                status = nil
+                Task { await refresh() }
+            }
+            .disabled(isRefreshing)
+            if isRefreshing { ProgressView() }
+            if let status { Text(status).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func refresh() async {
+        defer { isRefreshing = false }
+        let text = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty, (try? LyrikaRuntime.policyURL(from: text)) == nil {
+            status = "请输入有效的 HTTPS 配置地址。"
+            return
+        }
+        do {
+            try await LyrikaRuntime.shared.refreshLyricsPolicy(applying: text)
+            status = "歌词配置已更新。"
+        } catch {
+            status = "刷新失败，继续使用当前歌词配置。"
+        }
     }
 }
 
@@ -169,7 +215,7 @@ struct LiveActivityPermissionRow: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        LabeledContent("实时活动权限", value: enabled ? "已开启" : "未开启")
+        LabeledContent(String(localized: "实时活动权限"), value: enabled ? String(localized: "已开启") : String(localized: "未开启"))
         if !enabled {
             Button("打开系统设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

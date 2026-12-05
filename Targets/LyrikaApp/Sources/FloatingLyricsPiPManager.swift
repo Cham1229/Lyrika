@@ -14,6 +14,7 @@ final class FloatingLyricsPiPManager {
     private let content: FloatingLyricsContent
     private let acquireLease: @MainActor () async throws -> Void
     private let releaseLease: @MainActor () async throws -> Void
+    private let onRequestChanged: @MainActor (Bool) -> Void
     private let logger = Logger(subsystem: "com.lyrika.app", category: "floating-lyrics")
     private var isCurrentOrientationAllowed = true
     @ObservationIgnored private weak var host: FloatingLyricsPiPSourceView?
@@ -30,16 +31,19 @@ final class FloatingLyricsPiPManager {
         stopPiP: { [weak self] in self?.adapter.stop() },
         openMusicApp: { [weak self] in self?.openMusicApp($0) },
         persistEnabled: { [store] in store.set($0, forKey: FloatingLyricsPreferences.enabledKey) },
+        onRequestChanged: onRequestChanged,
         reportError: { [weak self] error in self?.logFailure(error) }
     )
 
     init(
         acquireLease: @escaping @MainActor () async throws -> Void,
         releaseLease: @escaping @MainActor () async throws -> Void,
+        onRequestChanged: @escaping @MainActor (Bool) -> Void,
         store: UserDefaults = FloatingLyricsPreferences.store
     ) {
         self.acquireLease = acquireLease
         self.releaseLease = releaseLease
+        self.onRequestChanged = onRequestChanged
         self.store = store
         content = FloatingLyricsContent(preferences: FloatingLyricsPreferences(store: store))
         store.set(false, forKey: FloatingLyricsPreferences.enabledKey)
@@ -59,11 +63,11 @@ final class FloatingLyricsPiPManager {
     var isActive: Bool { session.isActive }
 
     var statusMessage: String? {
-        if !isSupported { return "此设备不支持画中画。" }
-        if session.didFail { return "无法开启悬浮歌词，请重试。" }
-        if isRequested && !isCurrentOrientationAllowed { return "已按屏幕方向设置隐藏。" }
-        if isRequested && isHiddenForPause { return "音乐暂停，悬浮歌词已收起。" }
-        if isRequested && !isActive { return "正在等待画中画…" }
+        if !isSupported { return String(localized: "此设备不支持画中画。") }
+        if session.didFail { return String(localized: "无法开启悬浮歌词，请重试。") }
+        if isRequested && !isCurrentOrientationAllowed { return String(localized: "已按屏幕方向设置隐藏。") }
+        if isRequested && isHiddenForPause { return String(localized: "音乐暂停，悬浮歌词已收起。") }
+        if isRequested && !isActive { return String(localized: "正在等待画中画…") }
         return nil
     }
 

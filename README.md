@@ -51,6 +51,8 @@ open Lyrika.xcodeproj
 - [`Targets/LyrikaApp`](Targets/LyrikaApp) — 主应用界面、实时活动管理与画中画悬浮窗
 - [`Targets/LyrikaWidgetExtension`](Targets/LyrikaWidgetExtension) — 实时活动与桌面 / StandBy 小组件（快捷交互位于 [`Targets/LyrikaIntents`](Targets/LyrikaIntents)）
 
+规格查找、CI 验证和并行工单交接见[开发协作指南](CONTRIBUTING.md)。
+
 ---
 
 <sub>Lyrika 仅用于个人学习与日常听歌辅助，在线歌词内容归对应来源与版权方所有。</sub>

@@ -16,7 +16,7 @@ let package = Package(
         .target(name: "LyrikaPlatformKit", dependencies: ["LyricsEngineKit"]),
         .target(name: "LyrikaAppleMusic", dependencies: ["LyricsEngineKit"]),
         .target(name: "LyrikaSpotifyAppRemote", dependencies: ["LyricsEngineKit"]),
-        .target(name: "LyrikaSpotifyWeb", dependencies: ["LyricsEngineKit"]),
+        .target(name: "LyrikaSpotifyWeb", dependencies: ["LyricsEngineKit", "LyrikaPlatformKit"]),
         .target(name: "LyrikaSnapshotWriter", dependencies: ["LyrikaPlatformKit", "LyricsEngineKit"]),
         .testTarget(name: "LyrikaSpotifyWebTests", dependencies: ["LyrikaSpotifyWeb", "LyricsEngineKit"]),
         .testTarget(

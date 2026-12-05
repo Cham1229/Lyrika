@@ -117,6 +117,7 @@ public actor PlaybackCoordinator {
     private var playbackGeneration: UInt64 = 0
     private var projectionRevision: UInt64 = 0
     private var lastObservationAt: Date?
+    private var lastObservationSequence: UInt64?
     private var sourceTask: Task<Void, Never>?
     private var lookupTask: Task<Void, Never>?
     private var lookupID: UUID?
@@ -127,6 +128,11 @@ public actor PlaybackCoordinator {
     private var trackOverride = UserTrackOverride(trackKey: nil)
     private var fuzzyMatch: Bool
     private var globalDelayMS: Int
+    private var carPlayDelayOverrideMS: Int?
+    private var sourceLyrics: LyricPresentation = .loading
+    private var lyricsDisplayOptions: LyricsDisplayOptions
+    private let lyricsTextEnhancer: LyricsTextEnhancer
+    private var generatedTranslations: (input: LyricsTranslationInput, lines: [Int: String])?
     private var storage: LyricsPlaybackStorage?
     private let searchEngine: LyricsSearchEngine?
     private let customHTTPProvider: @Sendable () -> CustomHTTPProvider?
@@ -143,6 +149,8 @@ public actor PlaybackCoordinator {
         customHTTPProvider: @escaping @Sendable () -> CustomHTTPProvider? = { nil },
         persistFuzzyMatch: @escaping @Sendable (Bool) -> Void = { _ in },
         persistGlobalDelayMS: @escaping @Sendable (Int) -> Void = { _ in },
+        lyricsDisplayOptions: LyricsDisplayOptions = .init(),
+        lyricsTextEnhancer: LyricsTextEnhancer = .init(),
         now: @escaping @Sendable () -> Date = { Date() },
         log: @escaping @Sendable (PlaybackTimingEvent) -> Void = { _ in }
     ) {
@@ -158,6 +166,8 @@ public actor PlaybackCoordinator {
         self.customHTTPProvider = customHTTPProvider
         self.persistFuzzyMatch = persistFuzzyMatch
         self.persistGlobalDelayMS = persistGlobalDelayMS
+        self.lyricsDisplayOptions = lyricsDisplayOptions
+        self.lyricsTextEnhancer = lyricsTextEnhancer
         self.now = now
         self.log = log
     }
@@ -221,6 +231,7 @@ public actor PlaybackCoordinator {
         sourceTask?.cancel()
         sourceTask = nil
         lastObservationAt = nil
+        lastObservationSequence = nil
         trackOverride = UserTrackOverride(trackKey: nil)
         projection = PlaybackProjection()
         publish()
@@ -236,12 +247,20 @@ public actor PlaybackCoordinator {
         return connection
     }
 
-    public func receive(_ observation: PlaybackObservation, from connection: PlaybackConnection) {
+    /// Transports with overlapping reads can provide a connection-local sequence
+    /// assigned before each request, independently of the playback position's anchor.
+    public func receive(
+        _ observation: PlaybackObservation, from connection: PlaybackConnection, sequence: UInt64? = nil
+    ) {
         guard connection == self.connection else { return }
         let observedAt = observation.observedAt
         guard observedAt.timeIntervalSince1970.isFinite,
               lastObservationAt.map({ observedAt >= $0 }) ?? true else { return }
         if case let .track(track, _) = observation, track.platform != connection.source.platform { return }
+        if let sequence {
+            guard lastObservationSequence.map({ sequence > $0 }) ?? true else { return }
+            lastObservationSequence = sequence
+        }
         lastObservationAt = observedAt
 
         switch observation {
@@ -373,6 +392,41 @@ public actor PlaybackCoordinator {
         publish()
     }
 
+    public func setCarPlayDelayOverrideMS(_ milliseconds: Int?) {
+        let delay = milliseconds.map { min(max($0, -5_000), 5_000) }
+        guard delay != carPlayDelayOverrideMS else { return }
+        carPlayDelayOverrideMS = delay
+        publish()
+    }
+
+    public func setLyricsDisplayOptions(_ options: LyricsDisplayOptions) {
+        guard options != lyricsDisplayOptions else { return }
+        if options.translationLanguage != lyricsDisplayOptions.translationLanguage {
+            generatedTranslations = nil
+        }
+        lyricsDisplayOptions = options
+        updateLyricsDisplay()
+        publish()
+    }
+
+    public var translationInput: LyricsTranslationInput? {
+        guard let round = projection.round, let language = lyricsDisplayOptions.translationLanguage else { return nil }
+        switch sourceLyrics {
+        case let .timeline(lyrics), let .plain(lyrics):
+            return LyricsTranslationInput(round: round, lyrics: lyrics, language: language)
+        default:
+            return nil
+        }
+    }
+
+    public func applyTranslations(_ translations: [Int: String], for input: LyricsTranslationInput) {
+        guard input == translationInput else { return }
+        let eligible = input.requests
+        generatedTranslations = (input, translations.filter { eligible[$0.key] != nil })
+        updateLyricsDisplay()
+        publish()
+    }
+
     public func setInstrumental(_ marked: Bool, for round: PlaybackRound) throws {
         guard projection.round == round, let track = projection.track else { throw ManualLyricsError.trackChanged }
         guard trackOverride.isPureMusic != marked else { return }
@@ -407,7 +461,7 @@ public actor PlaybackCoordinator {
 
     public func exportCurrentLyrics(for round: PlaybackRound) throws -> Data {
         guard projection.round == round else { throw ManualLyricsError.trackChanged }
-        guard case let .timeline(lyrics) = projection.lyrics, lyrics.hasVisibleText else {
+        guard case let .timeline(lyrics) = sourceLyrics, lyrics.hasVisibleText else {
             throw ManualLyricsError.invalidLyrics
         }
         return try LRCExporter.encode(lyrics, trackOffsetSeconds: trackOverride.trackOffsetSeconds)
@@ -470,19 +524,37 @@ public actor PlaybackCoordinator {
         case .loading:
             return
         case let .timeline(timeline) where timeline.isSynced:
-            projection.lyrics = result
+            sourceLyrics = result
             emit(.timelineReady, for: round)
         case .timeline, .noMatch:
-            projection.lyrics = .noMatch
+            sourceLyrics = .noMatch
             emit(.noMatch, for: round)
         case .plain:
-            projection.lyrics = result
+            sourceLyrics = result
         case .instrumental:
-            projection.lyrics = result
+            sourceLyrics = result
             emit(.instrumental, for: round)
         case .failed:
-            projection.lyrics = result
+            sourceLyrics = result
             emit(.lookupFailed, for: round)
+        }
+        if generatedTranslations?.input != translationInput { generatedTranslations = nil }
+        updateLyricsDisplay()
+    }
+
+    private func updateLyricsDisplay() {
+        let translations = generatedTranslations?.lines ?? [:]
+        switch sourceLyrics {
+        case let .timeline(lyrics):
+            projection.lyrics = .timeline(lyricsTextEnhancer.display(
+                lyrics, options: lyricsDisplayOptions, translations: translations
+            ))
+        case let .plain(lyrics):
+            projection.lyrics = .plain(lyricsTextEnhancer.display(
+                lyrics, options: lyricsDisplayOptions, translations: translations
+            ))
+        default:
+            projection.lyrics = sourceLyrics
         }
     }
 
@@ -590,10 +662,14 @@ public actor PlaybackCoordinator {
         lookupTask?.cancel()
         lookupTask = nil
         lookupID = nil
+        sourceLyrics = .loading
         projection.lyrics = .loading
         didStartOnlineLookup = false
         didRenderFullscreen = false
-        if let withdrawal { emit(.lyricsWithdrawn, for: withdrawal) }
+        if let withdrawal {
+            generatedTranslations = nil
+            emit(.lyricsWithdrawn, for: withdrawal)
+        }
     }
 
     private func emit(
@@ -622,7 +698,7 @@ public actor PlaybackCoordinator {
         projection.generation = playbackGeneration
         projection.revision = projectionRevision
         projection.trackOffsetSeconds = projection.round == nil ? 0 : trackOverride.trackOffsetSeconds
-        projection.globalDelayMS = globalDelayMS
+        projection.globalDelayMS = carPlayDelayOverrideMS ?? globalDelayMS
         projection.hasLocalLyrics = projection.round != nil && trackOverride.localFileName != nil
         projection.isMarkedInstrumental = projection.round != nil && trackOverride.isPureMusic
         projection.fuzzyMatch = fuzzyMatch

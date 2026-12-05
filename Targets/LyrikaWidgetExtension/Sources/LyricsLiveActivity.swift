@@ -9,9 +9,23 @@ import WidgetKit
 
 struct LyricsLiveActivity: Widget {
     var body: some WidgetConfiguration {
+        if #available(iOSApplicationExtension 18.0, *) {
+            return configuration.supplementalActivityFamilies([.small, .medium])
+        } else {
+            return configuration
+        }
+    }
+
+    private var configuration: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsActivityAttributes.self) { context in
-            LockScreenLyrics(context: context)
-                .widgetURL(destination(for: context.state))
+            Group {
+                if #available(iOSApplicationExtension 18.0, *) {
+                    SupplementalLyrics(context: context)
+                } else {
+                    LockScreenLyrics(context: context)
+                }
+            }
+            .widgetURL(destination(for: context.state))
         } dynamicIsland: { context in
             let state = context.state
             let artwork = ActivityArtwork(state: state)
@@ -58,6 +72,45 @@ struct LyricsLiveActivity: Widget {
             return URL(string: "lyrika://player/reconnect?source=spotify")
         }
         return URL(string: "lyrika://fullscreen")
+    }
+}
+
+@available(iOS 18.0, *)
+private struct SupplementalLyrics: View {
+    let context: ActivityViewContext<LyricsActivityAttributes>
+    @Environment(\.activityFamily) private var family
+
+    var body: some View {
+        switch family {
+        case .small:
+            let state = context.state
+            let artwork = ActivityArtwork(state: state)
+            let background = state.appearance.showsSupplementalArtwork == false ? nil : artwork.cover
+            VStack(alignment: .leading, spacing: 4) {
+                Text(state.title.isEmpty ? "Lyrika" : state.title)
+                    .font(.caption)
+                    .foregroundStyle(background == nil ? Color.secondary : .white.opacity(0.8))
+                    .lineLimit(1)
+                ActivityLyricBody(
+                    state: state, isStale: context.isStale, layout: .supplemental,
+                    tint: background == nil ? .primary : .white
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background {
+                if let background {
+                    Color.black.overlay {
+                        Image(uiImage: background).resizable().scaledToFill().opacity(0.3)
+                    }
+                    .clipped()
+                }
+            }
+        case .medium:
+            LockScreenLyrics(context: context)
+        @unknown default:
+            LockScreenLyrics(context: context)
+        }
     }
 }
 
@@ -132,15 +185,24 @@ private struct ActivityButtons: View {
     }
 
     private func transport(_ action: ButtonAction, icon: String, label: LocalizedStringKey) -> some View {
-        Button(intent: MusicActionAppIntent(action: action, fromLiveActivity: true)) {
-            Image(systemName: icon)
+        Group {
+            if #available(iOSApplicationExtension 18.0, *) {
+                Button(intent: MusicActionAppIntent18(action: action)) { Image(systemName: icon) }
+            } else {
+                Button(intent: MusicActionAppIntent(action: action, fromLiveActivity: true)) { Image(systemName: icon) }
+            }
         }
         .accessibilityLabel(label)
     }
 }
 
 private struct ActivityLyricBody: View {
-    enum Layout { case lockScreen, compact, expanded }
+    enum Layout {
+        case lockScreen, supplemental, compact, expanded
+
+        var isCompact: Bool { self == .compact || self == .supplemental }
+        var isIsland: Bool { self == .compact || self == .expanded }
+    }
 
     private static let logger = Logger(subsystem: "com.lyrika.app", category: "live-activity-view")
     let state: LyricsActivityState
@@ -152,10 +214,14 @@ private struct ActivityLyricBody: View {
         layout == .lockScreen ? state.appearance.showTranslation : state.appearance.islandShowTranslation
     }
 
+    private var singleLine: Bool {
+        layout.isCompact || (layout == .lockScreen && state.appearance.singleLineOnLockScreen == true)
+    }
+
     private var lyricFont: Font {
         guard layout != .lockScreen else { return .headline }
         let sizes: (small: CGFloat, standard: CGFloat, large: CGFloat) =
-            layout == .compact ? (11, 13, 15) : (14, 16, 18)
+            layout.isCompact ? (11, 13, 15) : (14, 16, 18)
         switch state.appearance.islandFontSize {
         case .small: return .system(size: sizes.small, weight: .semibold)
         case .standard: return .system(size: sizes.standard, weight: .semibold)
@@ -163,11 +229,15 @@ private struct ActivityLyricBody: View {
         }
     }
 
+    private var usesTimerMasks: Bool {
+        layout.isIsland ? state.appearance.usesTimerMasks : state.appearance.usesLockScreenTimerMasks
+    }
+
     var body: some View {
         let display = state.display(at: .now, isSystemStale: isStale)
         if display.degraded == .staleRefresh {
             staleLabel()
-        } else if !state.isPlaying || !state.appearance.usesTimerMasks || state.slots.isEmpty {
+        } else if !state.isPlaying || !usesTimerMasks || state.slots.isEmpty {
             let initial = state.display(at: state.windowStartDate)
             lyrics(initial, includeNext: state.isPlaying)
         } else {
@@ -203,8 +273,8 @@ private struct ActivityLyricBody: View {
                 Text(current.text)
                     .font(lyricFont)
                     .foregroundStyle(tint)
-                    .lineLimit(layout == .compact ? 1 : 2)
-                if showTranslation, layout != .compact, let translation = current.translation {
+                    .lineLimit(singleLine ? 1 : 2)
+                if showTranslation, !singleLine, let translation = current.translation {
                     Text(translation).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -214,7 +284,7 @@ private struct ActivityLyricBody: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if includeNext, layout != .compact, let next = display.next {
+            if includeNext, !singleLine, let next = display.next {
                 Text(next.text)
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                 if showTranslation, let translation = next.translation {
@@ -234,19 +304,19 @@ private struct ActivityLyricBody: View {
 
     private func status(_ degraded: LockScreenDegradedState) -> String {
         switch degraded {
-        case .pendingSync: return "待同步"
-        case .reconnecting: return "重连中"
-        case .staleRefresh: return "待刷新"
+        case .pendingSync: return String(localized: "待同步")
+        case .reconnecting: return String(localized: "重连中")
+        case .staleRefresh: return String(localized: "待刷新")
         case .normal:
-            if state.isPaused && state.placeholder != .stopped { return "已暂停" }
+            if state.isPaused && state.placeholder != .stopped { return String(localized: "已暂停") }
             switch state.placeholder {
-            case .waiting: return "等待歌词开始"
-            case .loading: return "歌词加载中"
-            case .plain: return "打开 Lyrika 查看歌词"
-            case .noMatch: return "暂无匹配歌词"
-            case .instrumental: return "纯音乐，请欣赏"
-            case .failed: return "歌词加载失败"
-            case .stopped: return "未在播放"
+            case .waiting: return String(localized: "等待歌词开始")
+            case .loading: return String(localized: "歌词加载中")
+            case .plain: return String(localized: "打开 Lyrika 查看歌词")
+            case .noMatch: return String(localized: "暂无匹配歌词")
+            case .instrumental: return String(localized: "纯音乐，请欣赏")
+            case .failed: return String(localized: "歌词加载失败")
+            case .stopped: return String(localized: "未在播放")
             }
         }
     }

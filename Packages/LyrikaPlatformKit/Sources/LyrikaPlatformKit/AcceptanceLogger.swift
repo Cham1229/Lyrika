@@ -99,12 +99,14 @@ public final class AcceptanceLogger: @unchecked Sendable {
     private func load() throws {
         guard !loaded else { return }
         do {
-            let persisted = try Data(contentsOf: file).split(separator: 10)
+            let persisted = try CoordinatedFile.access(file, as: .read) {
+                try Data(contentsOf: $0)
+            }.split(separator: 10)
             let previous = persisted.suffix(capacity).map { Data($0) }
             entries = previous + entries
             if persisted.count > capacity { dirty = true }
             trim()
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             // The first event creates the file.
         }
         loaded = true
@@ -125,7 +127,9 @@ public final class AcceptanceLogger: @unchecked Sendable {
     private func persist(_ data: Data) throws {
         guard dirty else { return }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
+        try CoordinatedFile.access(file, as: .replace) {
+            try data.write(to: $0, options: .atomic)
+        }
         dirty = false
     }
 }

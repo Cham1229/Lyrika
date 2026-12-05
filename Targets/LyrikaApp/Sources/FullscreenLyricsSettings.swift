@@ -8,10 +8,10 @@ enum FullscreenLyricsSize: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .extraSmall: "特小"
-        case .small: "小"
-        case .standard: "标准"
-        case .large: "大"
+        case .extraSmall: String(localized: "特小")
+        case .small: String(localized: "小")
+        case .standard: String(localized: "标准")
+        case .large: String(localized: "大")
         }
     }
 
@@ -32,9 +32,9 @@ enum FullscreenLyricsAlignment: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .leading: "左对齐"
-        case .center: "居中"
-        case .trailing: "右对齐"
+        case .leading: String(localized: "左对齐")
+        case .center: String(localized: "居中")
+        case .trailing: String(localized: "右对齐")
         }
     }
 

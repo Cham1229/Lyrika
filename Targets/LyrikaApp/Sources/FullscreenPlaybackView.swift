@@ -18,8 +18,12 @@ struct FullscreenPlaybackView: View {
 
     var body: some View {
         let projection = state.playback
-        let track = state.displayedTrack
-        let searchContext = track.flatMap { track in
+        let currentTrack = state.displayedTrack
+        let isAwaitingAppleMusic = projection.isPendingSync && state.selectedSource == .appleMusic
+            && state.appleMusicStatus.isAuthorized && !state.isSwitchingSource
+        let track = currentTrack ?? (isAwaitingAppleMusic ? projection.track : nil)
+        let actionTrack = isAwaitingAppleMusic ? nil : currentTrack
+        let searchContext = actionTrack.flatMap { track in
             projection.round.map { ManualLyricsSearchContext(round: $0, track: track) }
         }
 
@@ -85,14 +89,15 @@ struct FullscreenPlaybackView: View {
     }
 
     private var playbackNotice: String? {
-        if state.playback.isReconnecting { return "Spotify 重连中" }
+        if state.playback.isPendingSync { return String(localized: "待同步") }
+        if state.playback.isReconnecting { return String(localized: "Spotify 重连中") }
         switch state.selectedSource {
         case .appleMusic:
-            return state.appleMusicStatus.commandFailed ? "Apple Music 未能完成播放操作。" : nil
+            return state.appleMusicStatus.commandFailed ? String(localized: "Apple Music 未能完成播放操作。") : nil
         case .spotifyWeb:
             return state.spotifyWebStatus.statusMessage
         case .spotifyAppRemote:
-            return "请在 Spotify 中控制播放"
+            return String(localized: "请在 Spotify 中控制播放")
         }
     }
 
@@ -119,7 +124,7 @@ struct FullscreenPlaybackView: View {
         case let .timeline(lyrics):
             if projection.playback?.position != nil {
                 TimelineView(.animation(
-                    minimumInterval: 1.0 / 30, paused: scenePhase != .active || projection.playback?.isPlaying != true
+                    minimumInterval: 1.0 / 60, paused: scenePhase != .active || projection.playback?.isPlaying != true
                 )) { context in
                     let time = projection.effectiveLyricPosition(at: context.date) ?? -1
                     let activeLine = lyrics.currentLine(at: time)

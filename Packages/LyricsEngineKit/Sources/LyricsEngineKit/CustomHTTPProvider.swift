@@ -24,7 +24,7 @@ public struct CustomHTTPProvider: LyricsProviderProtocol {
             throw ConfigurationError.invalidBearerToken
         }
         self.bearerToken = bearerToken
-        self.transport = transport ?? { try await Self.httpClient.data(for: $0) }
+        self.transport = transport ?? { try await URLSessionHTTPClient.privateEndpoint.data(for: $0) }
     }
 
     static func hasSameConfiguration(_ left: Self?, _ right: Self?) -> Bool {
@@ -97,7 +97,10 @@ public struct CustomHTTPProvider: LyricsProviderProtocol {
         return candidates
     }
 
-    private static let httpClient: URLSessionHTTPClient = {
+}
+
+extension URLSessionHTTPClient {
+    static let privateEndpoint: URLSessionHTTPClient = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
@@ -112,7 +115,7 @@ private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        // Authorization belongs to the configured endpoint. A 3xx is a source failure.
+        // The request belongs only to the endpoint the user configured.
         completionHandler(nil)
     }
 }

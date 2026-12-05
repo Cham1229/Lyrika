@@ -25,9 +25,15 @@ public final class FloatingLyricsPiPSession {
     private let stopPiP: () -> Void
     private let openMusicApp: (FloatingLyricsMusicApp) -> Void
     private let persistEnabled: (Bool) -> Void
+    private let onRequestChanged: @MainActor (Bool) -> Void
     private let reportError: (Error) -> Void
 
-    private var request: Request?
+    private var request: Request? {
+        didSet {
+            guard (oldValue != nil) != isRequested else { return }
+            onRequestChanged(isRequested)
+        }
+    }
     private var isForeground = false
     private var isReady = false
     private var isAllowed = false
@@ -53,6 +59,7 @@ public final class FloatingLyricsPiPSession {
         stopPiP: @escaping () -> Void,
         openMusicApp: @escaping (FloatingLyricsMusicApp) -> Void,
         persistEnabled: @escaping (Bool) -> Void,
+        onRequestChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         reportError: @escaping (Error) -> Void
     ) {
         self.acquireLease = acquireLease
@@ -61,6 +68,7 @@ public final class FloatingLyricsPiPSession {
         self.stopPiP = stopPiP
         self.openMusicApp = openMusicApp
         self.persistEnabled = persistEnabled
+        self.onRequestChanged = onRequestChanged
         self.reportError = reportError
     }
 

@@ -131,6 +131,28 @@ final class LyricsSearchTests: XCTestCase {
         await fulfillment(of: [slowCancelled], timeout: 1)
     }
 
+    func testAMLLMirrorCanSucceedAfterPrimaryExhaustsItsRequestTimeout() async throws {
+        let amll = AMLLLyricsProvider(httpClient: FakeHTTP { request in
+            switch request.url?.host {
+            case "raw.githubusercontent.com":
+                try await Task.sleep(for: .seconds(request.timeoutInterval) + .milliseconds(10))
+                throw URLError(.timedOut)
+            case "cdn.jsdelivr.net":
+                let ttml = """
+                    <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+                      <p begin="00:01.000" end="00:04.000">Lyrics from mirror</p>
+                    </div></body></tt>
+                    """
+                return (Data(ttml.utf8), try response(request, status: 200))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        })
+        let coordinator = try makeCoordinator([amll])
+        let projection = await play(coordinator, id: "1")
+        XCTAssertEqual(projection.currentLine(at: Date(timeIntervalSince1970: 1))?.text, "Lyrics from mirror")
+    }
+
     func testGraceAdoptsAnImprovedTimelineAndCancelsAThirdSource() async throws {
         let slowCancelled = expectation(description: "Grace cancels source still waiting")
         let fast = FakeSource(id: .lrclib) { _, _, _ in

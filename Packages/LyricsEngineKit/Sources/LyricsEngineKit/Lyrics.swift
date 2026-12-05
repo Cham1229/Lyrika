@@ -46,6 +46,15 @@ public struct LyricsLine: Codable, Hashable, Sendable {
         }
     }
 
+    /// Resolves a nonempty range expressed in Swift character offsets.
+    public func textRange(from startOffset: Int, to endOffset: Int) -> Range<String.Index>? {
+        guard startOffset >= 0, endOffset > startOffset,
+              let start = text.index(text.startIndex, offsetBy: startOffset, limitedBy: text.endIndex),
+              let end = text.index(start, offsetBy: endOffset - startOffset, limitedBy: text.endIndex)
+        else { return nil }
+        return start..<end
+    }
+
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(

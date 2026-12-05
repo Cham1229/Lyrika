@@ -1,0 +1,6 @@
+"在${applicationName}开启实时歌词" = "${applicationName}에서 실시간 가사 시작";
+"在${applicationName}关闭实时歌词" = "${applicationName}에서 실시간 가사 중지";
+"在${applicationName}开启悬浮歌词" = "${applicationName}에서 플로팅 가사 시작";
+"在${applicationName}关闭悬浮歌词" = "${applicationName}에서 플로팅 가사 중지";
+"在${applicationName}刷新歌词" = "${applicationName}에서 가사 새로고침";
+"打开${applicationName}" = "${applicationName} 열기";

@@ -4,6 +4,7 @@ import LyricsEngineKit
 import LyrikaPlatformKit
 import Observation
 import OSLog
+import WidgetKit
 
 @MainActor
 @Observable
@@ -18,12 +19,13 @@ final class LyricsLiveActivityService {
 
     private let coordinator: PlaybackCoordinator
     private let recordEvent: (String, PlaybackProjection?, String) -> Void
-    private let defaults: UserDefaults
+    private let settings: LyrikaSettingsStore
     private let planner = LyricWindowPlanner()
     private let logger = Logger(subsystem: "com.lyrika.app", category: "live-activity")
     private let clock = ContinuousClock()
     private var sceneActive = false
     private var fullscreenVisible = false
+    private var carPlayConnected = false
     private var interruptedAt: Date?
     private var interruptedKeepAliveRound: PlaybackRound?
     private var recoverySampleAfter: Date?
@@ -47,25 +49,43 @@ final class LyricsLiveActivityService {
     private(set) var isActive = false
     var appearance: LyricsActivityAppearance {
         didSet {
-            defaults.set(try? JSONEncoder().encode(appearance), forKey: "lyrika.v1.la.appearance")
+            settings.liveActivityAppearance = appearance
+            enqueue(forced: true)
+        }
+    }
+    var showsWatchCarPlayBackground: Bool {
+        didSet {
+            settings.showsWatchCarPlayBackground = showsWatchCarPlayBackground
+            enqueue(forced: true)
+        }
+    }
+    var carPlayCompatibility: Bool {
+        didSet {
+            settings.carPlayCompatibility = carPlayCompatibility
+            enqueue(forced: true)
+        }
+    }
+    var carPlayAvoidOverlap: Bool {
+        didSet {
+            settings.carPlayAvoidOverlap = carPlayAvoidOverlap
             enqueue(forced: true)
         }
     }
     var autoClose: LiveActivityAutoClose {
         didSet {
-            defaults.set(autoClose.rawValue, forKey: "lyrika.v1.la.autoHideSeconds")
+            settings.defaults.set(autoClose.rawValue, forKey: "lyrika.v1.la.autoHideSeconds")
             enqueue()
         }
     }
     var autoKeepAlive: Bool {
         didSet {
-            defaults.set(autoKeepAlive, forKey: "lyrika.v1.la.autoKeepAlive")
+            settings.defaults.set(autoKeepAlive, forKey: "lyrika.v1.la.autoKeepAlive")
             if !autoKeepAlive { interruptedKeepAliveRound = nil }
         }
     }
     var hideInFullscreen: Bool {
         didSet {
-            defaults.set(hideInFullscreen, forKey: "lyrika.v1.di.hideInFullScreen")
+            settings.defaults.set(hideInFullscreen, forKey: "lyrika.v1.di.hideInFullScreen")
             enqueue(forced: true)
         }
     }
@@ -80,15 +100,18 @@ final class LyricsLiveActivityService {
     init(coordinator: PlaybackCoordinator, recordEvent: @escaping (String, PlaybackProjection?, String) -> Void) {
         self.coordinator = coordinator
         self.recordEvent = recordEvent
-        let defaults = LyrikaSettingsStore.current.defaults
-        self.defaults = defaults
-        isEnabled = defaults.object(forKey: "lyrika.v1.la.enabled") as? Bool ?? true
+        let settings = LyrikaSettingsStore.current
+        self.settings = settings
+        let defaults = settings.defaults
+        isEnabled = settings.liveLyricsEnabled
         autoKeepAlive = defaults.object(forKey: "lyrika.v1.la.autoKeepAlive") as? Bool ?? true
         hideInFullscreen = defaults.object(forKey: "lyrika.v1.di.hideInFullScreen") as? Bool ?? true
         autoClose = (defaults.object(forKey: "lyrika.v1.la.autoHideSeconds") as? Int)
             .flatMap(LiveActivityAutoClose.init(rawValue:)) ?? .thirtySeconds
-        appearance = defaults.data(forKey: "lyrika.v1.la.appearance")
-            .flatMap { try? JSONDecoder().decode(LyricsActivityAppearance.self, from: $0) } ?? .init()
+        appearance = settings.liveActivityAppearance
+        showsWatchCarPlayBackground = settings.showsWatchCarPlayBackground
+        carPlayCompatibility = settings.carPlayCompatibility
+        carPlayAvoidOverlap = settings.carPlayAvoidOverlap
         observation = Task { [weak self] in
             for await projection in await coordinator.projections() {
                 guard let self, !Task.isCancelled else { return }
@@ -116,7 +139,10 @@ final class LyricsLiveActivityService {
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         if !enabled { interruptedKeepAliveRound = nil }
-        defaults.set(enabled, forKey: "lyrika.v1.la.enabled")
+        settings.liveLyricsEnabled = enabled
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadControls(ofKind: PlaybackControlKind.live)
+        }
         if enabled { dismissedRound = nil }
         enqueue(forced: true)
     }
@@ -133,6 +159,12 @@ final class LyricsLiveActivityService {
     func setFullscreenVisible(_ visible: Bool) {
         guard fullscreenVisible != visible else { return }
         fullscreenVisible = visible
+        enqueue(forced: true)
+    }
+
+    func setCarPlayConnected(_ connected: Bool) {
+        guard connected != carPlayConnected else { return }
+        carPlayConnected = connected
         enqueue(forced: true)
     }
 
@@ -219,6 +251,10 @@ final class LyricsLiveActivityService {
 
         var appearance = self.appearance
         appearance.islandHidden = fullscreenVisible && hideInFullscreen
+        appearance.showsSupplementalArtwork = showsWatchCarPlayBackground ? nil : false
+        appearance.applyCarPlay(
+            connected: carPlayConnected, compatibility: carPlayCompatibility, avoidsOverlap: carPlayAvoidOverlap
+        )
         let awaitingRecovery = recoverySampleAfter.map { (projection.lastConfirmedAt ?? .distantPast) <= $0 } ?? false
         guard let state = planner.plan(
             projection, at: now, appearance: appearance,
@@ -281,7 +317,7 @@ final class LyricsLiveActivityService {
             let view = state.display(at: instant)
             return [view.current?.text, view.current?.translation, view.next?.text, view.next?.translation]
         }
-        let oldDate = old.appearance.usesTimerMasks ? date : old.windowStartDate
+        let oldDate = old.appearance.usesLockScreenTimerMasks ? date : old.windowStartDate
         // A seek or offset edit can alter future slots even when the current line still matches.
         guard old.slots.count == new.slots.count else { return false }
         let sameSchedule = zip(old.slots, new.slots).allSatisfy { before, after in

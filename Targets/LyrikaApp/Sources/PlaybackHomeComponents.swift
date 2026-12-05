@@ -234,7 +234,7 @@ struct MiniPlaybackBar<Transport: View, Source: View>: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     HStack(spacing: 4) {
-                        Text(artist ?? "打开全屏歌词").lineLimit(1)
+                        Text(artist ?? String(localized: "打开全屏歌词")).lineLimit(1)
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.caption2.weight(.semibold))
                             .accessibilityHidden(true)

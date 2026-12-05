@@ -4,7 +4,7 @@ import SwiftUI
 
 enum LyricsPlaybackPreferences {
     private static let matchKey = "lyrika.v1.full.fuzzyMatch"
-    private static let delayKey = "lyrika.v1.full.globalDelayMS"
+    static let delayKey = "lyrika.v1.full.globalDelayMS"
 
     private static var defaults: UserDefaults {
         LyrikaSettingsStore.current.defaults
@@ -101,7 +101,7 @@ struct ManualLyricsSearchView: View {
                         Button("刷新本地歌词", systemImage: "arrow.clockwise") {
                             Task {
                                 do { try await state.coordinator.refreshLocalLyrics(for: context.round) }
-                                catch { problem = LyricsActionProblem("无法刷新本地歌词", error) }
+                                catch { problem = LyricsActionProblem(String(localized: "无法刷新本地歌词"), error) }
                             }
                         }
                         .disabled(state.playback.isMarkedInstrumental)
@@ -127,7 +127,7 @@ struct ManualLyricsSearchView: View {
                         try await state.importLyricsFile(result.get(), for: context.round)
                         problem = .localLyricsApplied
                     } catch {
-                        problem = LyricsActionProblem("无法导入歌词", error)
+                        problem = LyricsActionProblem(String(localized: "无法导入歌词"), error)
                     }
                 }
             }
@@ -184,7 +184,7 @@ struct ManualLyricsSearchView: View {
             // SwiftUI cancels the task when the user submits a new search or closes the sheet.
         } catch {
             guard !Task.isCancelled, request == query else { return }
-            problem = LyricsActionProblem("搜索歌词失败", error)
+            problem = LyricsActionProblem(String(localized: "搜索歌词失败"), error)
         }
     }
 
@@ -197,7 +197,7 @@ struct ManualLyricsSearchView: View {
             if !Task.isCancelled { self.choice = nil }
         } catch {
             guard !Task.isCancelled else { return }
-            problem = LyricsActionProblem("无法应用歌词", error)
+            problem = LyricsActionProblem(String(localized: "无法应用歌词"), error)
             self.choice = nil
         }
     }
@@ -205,12 +205,12 @@ struct ManualLyricsSearchView: View {
     private func providerName(_ provider: LyricProviderID) -> String {
         switch provider {
         case .amllTTML: return "AMLL"
-        case .netease: return "网易云"
-        case .qqMusic: return "QQ 音乐"
-        case .kugou: return "酷狗"
+        case .netease: return String(localized: "网易云")
+        case .qqMusic: return String(localized: "QQ 音乐")
+        case .kugou: return String(localized: "酷狗")
         case .lrclib: return "LRCLIB"
-        case .customHTTP: return "自定义"
-        case .localFile: return "本地歌词"
+        case .customHTTP: return String(localized: "自定义")
+        case .localFile: return String(localized: "本地歌词")
         }
     }
 }
@@ -251,7 +251,7 @@ struct LyricsSearchSettingsSection: View {
         Task {
             defer { changingMode = false }
             do { try await state.coordinator.setFuzzyMatch(enabled) }
-            catch { problem = LyricsActionProblem("无法切换模糊匹配", error) }
+            catch { problem = LyricsActionProblem(String(localized: "无法切换模糊匹配"), error) }
         }
     }
 
@@ -262,7 +262,7 @@ struct LyricsSearchSettingsSection: View {
                 cacheCleared = true
             } catch {
                 cacheCleared = false
-                problem = LyricsActionProblem("无法清除自动歌词缓存", error)
+                problem = LyricsActionProblem(String(localized: "无法清除自动歌词缓存"), error)
             }
         }
     }
@@ -271,6 +271,12 @@ struct LyricsSearchSettingsSection: View {
 @MainActor
 struct GlobalLyricsDelaySettingsSection: View {
     let state: AppState
+    @AppStorage(LyricsPlaybackPreferences.delayKey, store: LyrikaSettingsStore.current.defaults)
+    private var savedDelay = 0
+    @AppStorage(LyrikaSettingsStore.carPlayDelayEnabledKey, store: LyrikaSettingsStore.current.defaults)
+    private var usesCarPlayDelay = false
+    @AppStorage(LyrikaSettingsStore.carPlayDelayMSKey, store: LyrikaSettingsStore.current.defaults)
+    private var carPlayDelay = 0
     @State private var draft: String?
     @FocusState private var editing: Bool
 
@@ -282,17 +288,25 @@ struct GlobalLyricsDelaySettingsSection: View {
     var body: some View {
         Section {
             TextField("全局延迟（毫秒）", text: Binding(
-                get: { draft ?? String(state.playback.globalDelayMS) }, set: { draft = $0 }
+                get: { draft ?? String(savedDelay) }, set: { draft = $0 }
             ))
             .keyboardType(.numbersAndPunctuation)
             .focused($editing)
             .onSubmit(apply)
             Button("应用全局延迟", action: apply).disabled(milliseconds == nil)
+            Toggle("为 CarPlay 单独设置延迟", isOn: $usesCarPlayDelay)
+            if usesCarPlayDelay {
+                Stepper(value: $carPlayDelay, in: -5_000...5_000, step: 100) {
+                    Text("CarPlay 延迟：\(carPlayDelay) 毫秒")
+                }
+            }
         } header: {
             Text("全局延迟（毫秒）")
         } footer: {
             Text("范围为 -5000 到 5000 毫秒。正值提前显示，负值延后显示。")
         }
+        .onChange(of: usesCarPlayDelay) { _, _ in state.surfaces.applyCarPlayPreferences() }
+        .onChange(of: carPlayDelay) { _, _ in state.surfaces.applyCarPlayPreferences() }
     }
 
     private func apply() {
@@ -313,6 +327,10 @@ struct ManualLyricsTrackMenu: View {
     @State private var exportsLyrics = false
     @State private var exportDocument: LRCExportDocument?
     @State private var problem: LyricsActionProblem?
+    @AppStorage(LyricsReportSettingsSection.key, store: LyrikaSettingsStore.current.defaults)
+    private var reportEndpoint = ""
+    @State private var pendingReport: LyricsReportType?
+    @State private var isSendingReport = false
 
     var body: some View {
         let projection = state.playback
@@ -344,6 +362,18 @@ struct ManualLyricsTrackMenu: View {
                     }
                 }
             }
+            Menu("歌词语言", systemImage: "character.bubble") {
+                LyricsLanguageControls()
+            }
+            if state.lyricsReportingEnabled, (try? CustomHTTPProvider.validatedEndpoint(reportEndpoint)) != nil,
+               LyricsReport(playback: projection, type: .wrongLyrics) != nil {
+                Menu("歌词报错", systemImage: "flag") {
+                    ForEach(LyricsReportType.allCases) { type in
+                        Button(type.label) { pendingReport = type }
+                    }
+                }
+                .disabled(isSendingReport)
+            }
         }
         .labelStyle(.iconOnly)
         .fileImporter(isPresented: $importsLyrics, allowedContentTypes: LocalLyricsFile.contentTypes, onCompletion: importLyrics)
@@ -351,16 +381,39 @@ struct ManualLyricsTrackMenu: View {
             isPresented: $exportsLyrics, document: exportDocument,
             contentType: LocalLyricsFile.lrc, defaultFilename: "\(exportName).lrc"
         ) { result in
-            if case let .failure(error) = result { problem = LyricsActionProblem("无法导出歌词", error) }
+            if case let .failure(error) = result { problem = LyricsActionProblem(String(localized: "无法导出歌词"), error) }
         }
         .lyricsActionAlert($problem)
+        .confirmationDialog("发送歌词报错？", isPresented: Binding(
+            get: { pendingReport != nil }, set: { if !$0 { pendingReport = nil } }
+        ), titleVisibility: .visible, presenting: pendingReport) { type in
+            Button("发送") { sendReport(type) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("曲目标识、歌词来源和报错类型将发送到你设置的端点。")
+        }
+    }
+
+    private func sendReport(_ type: LyricsReportType) {
+        isSendingReport = true
+        Task {
+            defer { isSendingReport = false }
+            let projection = await state.coordinator.projection
+            guard projection.round == round, let report = LyricsReport(playback: projection, type: type) else { return }
+            do {
+                try await report.send(endpoint: reportEndpoint, enabled: state.lyricsReportingEnabled)
+                problem = LyricsActionProblem(String(localized: "已发送歌词报错"), message: "")
+            } catch {
+                problem = LyricsActionProblem(String(localized: "无法发送歌词报错"), message: String(localized: "请检查上报端点或稍后重试。"))
+            }
+        }
     }
 
     private var exportName: String {
         let title = state.playback.track?.title ?? "歌词"
         let separators = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
         let name = title.components(separatedBy: separators).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return name.isEmpty || name == "." || name == ".." ? "歌词" : String(name.prefix(100))
+        return name.isEmpty || name == "." || name == ".." ? String(localized: "歌词") : String(name.prefix(100))
     }
 
     private func importLyrics(_ result: Result<URL, Error>) {
@@ -373,7 +426,7 @@ struct ManualLyricsTrackMenu: View {
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         Task {
             do { try await operation() }
-            catch { problem = LyricsActionProblem("无法更改当前曲目的歌词", error) }
+            catch { problem = LyricsActionProblem(String(localized: "无法更改当前曲目的歌词"), error) }
         }
     }
 }
@@ -413,7 +466,7 @@ struct OpenedLyricsFileControls: View {
 }
 
 struct LyricsActionProblem {
-    static let localLyricsApplied = Self("已应用本地歌词", message: "单曲偏移已重置。")
+    static let localLyricsApplied = Self(String(localized: "已应用本地歌词"), message: String(localized: "单曲偏移已重置。"))
 
     let title: String
     let message: String
@@ -426,12 +479,12 @@ struct LyricsActionProblem {
     init(_ title: String, _ error: Error) {
         self.title = title
         switch error {
-        case ManualLyricsError.trackChanged: message = "当前播放曲目已更换。"
-        case ManualLyricsError.markedInstrumental: message = "请先取消纯音乐标记。"
-        case ManualLyricsError.invalidLyrics, is TTMLParser.ParseError: message = "此歌词文件无效或缺少时间轴。"
-        case ManualLyricsError.unavailable: message = "歌词服务暂不可用，请稍后再试。"
-        case LyricsProviderError.notFound, LyricsProviderError.instrumental: message = "该版本没有可用的歌词。"
-        default: message = "请稍后重试。"
+        case ManualLyricsError.trackChanged: message = String(localized: "当前播放曲目已更换。")
+        case ManualLyricsError.markedInstrumental: message = String(localized: "请先取消纯音乐标记。")
+        case ManualLyricsError.invalidLyrics, is TTMLParser.ParseError: message = String(localized: "此歌词文件无效或缺少时间轴。")
+        case ManualLyricsError.unavailable: message = String(localized: "歌词服务暂不可用，请稍后再试。")
+        case LyricsProviderError.notFound, LyricsProviderError.instrumental: message = String(localized: "该版本没有可用的歌词。")
+        default: message = String(localized: "请稍后重试。")
         }
     }
 }

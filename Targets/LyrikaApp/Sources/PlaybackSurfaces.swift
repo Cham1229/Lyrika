@@ -2,6 +2,7 @@ import Foundation
 import LyricsEngineKit
 import LyrikaPlatformKit
 import Observation
+import WidgetKit
 
 /// The foreground views and background intents share these system surfaces.
 @MainActor
@@ -35,6 +36,7 @@ final class PlaybackSurfaces {
                 state?.setPhoneCallActive(active)
             },
             onRouteChanged: { [weak state] isCarPlay in
+                state?.surfaces.setCarPlayConnected(isCarPlay)
                 state?.acceptanceLogger.record(
                     "audio_route_changed", source: state?.selectedSource, projection: state?.playback,
                     detail: ["carplay": String(isCarPlay)]
@@ -45,7 +47,8 @@ final class PlaybackSurfaces {
         self.audio = audio
         let floatingLyrics = FloatingLyricsPiPManager(
             acquireLease: { try await audio.coordinator.acquire(.floatingPiP) },
-            releaseLease: { try await audio.coordinator.release(.floatingPiP) }
+            releaseLease: { try await audio.coordinator.release(.floatingPiP) },
+            onRequestChanged: Self.publishFloatingRequest
         )
         self.floatingLyrics = floatingLyrics
 
@@ -62,10 +65,11 @@ final class PlaybackSurfaces {
         )
         state.installFloatingLyricsActions(
             show: { action, player in
-                let musicApp: FloatingLyricsMusicApp = switch player {
-                case .none: .none
-                case .appleMusic: .appleMusic
-                case .spotify: .spotify
+                let musicApp: FloatingLyricsMusicApp? = switch player {
+                case .some(.none): FloatingLyricsMusicApp.none
+                case .some(.appleMusic): .appleMusic
+                case .some(.spotify): .spotify
+                case nil: nil
                 }
                 switch action {
                 case .open: floatingLyrics.start(musicApp: musicApp)
@@ -77,6 +81,31 @@ final class PlaybackSurfaces {
         )
         receive(state.playback)
         observeKeepAlive()
+        Self.publishFloatingRequest(floatingLyrics.isRequested)
+    }
+
+    private static func publishFloatingRequest(_ requested: Bool) {
+        LyrikaSettingsStore.current.floatingLyricsRequested = requested
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadControls(ofKind: PlaybackControlKind.floating)
+        }
+    }
+
+    private var carPlayConnected = false
+
+    func setCarPlayConnected(_ connected: Bool) {
+        carPlayConnected = connected
+        applyCarPlayPreferences()
+    }
+
+    func applyCarPlayPreferences() {
+        liveActivity.setCarPlayConnected(carPlayConnected)
+        Task { [weak self] in
+            guard let self, let state else { return }
+            await state.coordinator.setCarPlayDelayOverrideMS(
+                carPlayConnected ? LyrikaSettingsStore.current.carPlayDelayOverrideMS : nil
+            )
+        }
     }
 
     func receive(_ projection: PlaybackProjection) {
