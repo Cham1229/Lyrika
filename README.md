@@ -187,6 +187,8 @@ flowchart LR
 
 Lyrika 从立项之初即面向 **Windows / Linux 开发者无本地 Mac 交付** 设计，借助公开仓库免费的 GitHub Actions Linux & macOS Runner 完成测试与打包。
 
+规格查找、CI 验证和并行工单交接见[开发协作指南](CONTRIBUTING.md)。
+
 > [!TIP]
 > 源码与 CI 工作流当前在 [`integration/lyrika-p0`](https://github.com/Cham1229/Lyrika/tree/integration/lyrika-p0) 分支持续集成，以下命令适用于该开发分支（合入 `main` 后将直接可用）。
 
