@@ -6,7 +6,7 @@ import Observation
 @Observable
 public final class SpotifyAppRemotePlayback {
     public enum Status: Equatable {
-        case idle, authorizing, connecting, connected, reconnecting, needsAuthorization
+        case idle, authorizing, authorizationTimedOut, connecting, connected, reconnecting, needsAuthorization
     }
 
     private struct Update {
@@ -161,7 +161,7 @@ public final class SpotifyAppRemotePlayback {
         guard availability == .available, attempt == nil else { return }
         if let authorization {
             scheduleAuthorizationTimeout(authorization)
-        } else if status != .needsAuthorization {
+        } else if status != .needsAuthorization && status != .authorizationTimedOut {
             if transport.hasAccessToken {
                 failures = 0
                 connect()
@@ -193,7 +193,7 @@ public final class SpotifyAppRemotePlayback {
         schedule(after: .seconds(30)) { playback in
             guard playback.authorization == authorization else { return }
             playback.cancelAuthorization()
-            playback.status = .needsAuthorization
+            playback.status = .authorizationTimedOut
         }
     }
 

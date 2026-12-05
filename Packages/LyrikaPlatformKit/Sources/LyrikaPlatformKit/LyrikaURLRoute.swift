@@ -19,7 +19,7 @@ public enum LyrikaURLRoute: Equatable {
         let query = parts.queryItems ?? []
 
         switch (parts.scheme?.lowercased(), parts.host?.lowercased(), parts.path) {
-        case ("lyrika-spotify-sdk", "callback", ""): self = .spotifySDKCallback
+        case ("lyrika-spotify-sdk", "callback", ""), ("lyrika-spotify-sdk", "callback", "/"): self = .spotifySDKCallback
         case ("lyrika-spotify-web", "callback", ""): self = .spotifyWebCallback
         case ("lyrika", _, _) where parts.fragment != nil: return nil
         case ("lyrika", "fullscreen", "") where query.isEmpty: self = .fullscreen

@@ -52,16 +52,10 @@ final class SpotifyAppRemoteTransport: SpotifyAppRemoteTransporting {
     }
 
     func handleOpenURL(_ url: URL) -> Bool {
-        guard let remote = authorizationRemote,
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme == Self.redirectURL.scheme, components.host == Self.redirectURL.host,
-              components.path == Self.redirectURL.path, components.port == nil,
-              components.user == nil, components.password == nil,
-              let parameters = remote.authorizationParameters(from: url) else { return false }
-        let token = parameters[SPTAppRemoteAccessTokenKey]
-        guard token != nil || parameters[SPTAppRemoteErrorDescriptionKey] != nil
-                || parameters[SPTAppRemoteErrorKey] != nil else { return false }
-        finishAuthorization(token: token)
+        // AppState routes only the registered SDK callback endpoint here.
+        guard let remote = authorizationRemote else { return false }
+        let parameters = remote.authorizationParameters(from: url)
+        finishAuthorization(token: parameters?[SPTAppRemoteAccessTokenKey])
         return true
     }
 
