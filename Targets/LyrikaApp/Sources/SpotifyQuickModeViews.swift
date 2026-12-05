@@ -41,7 +41,7 @@ struct SpotifyQuickModeStatusRow: View {
             case .idle:
                 Text("Spotify 未连接").foregroundStyle(.secondary)
             case .authorizing:
-                ProgressView("正在授权 Spotify")
+                ProgressView("等待 Spotify 返回授权结果")
             case .connecting:
                 ProgressView("正在连接 Spotify")
             case .connected:
@@ -52,7 +52,12 @@ struct SpotifyQuickModeStatusRow: View {
                     Spacer()
                     Button("重连", action: state.retrySpotifyQuickMode)
                 }
-            case .needsAuthorization:
+            case .needsAuthorization, .authorizationTimedOut:
+                if connection.status == .authorizationTimedOut {
+                    Text("等待 Spotify 授权回调超时。请确认快捷模式回调地址已登记：lyrika-spotify-sdk://callback")
+                } else {
+                    Text("未取得 Spotify 授权，请重试。")
+                }
                 Button("重新授权 Spotify", action: state.retrySpotifyQuickMode)
             }
         }

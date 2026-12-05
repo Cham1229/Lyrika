@@ -216,7 +216,7 @@ struct PlaybackHomeView: View {
             if connection.availability == .available {
                 switch connection.status {
                 case .reconnecting: return (String(localized: "重连 Spotify"), state.retrySpotifyQuickMode)
-                case .needsAuthorization: return (String(localized: "重新授权"), state.retrySpotifyQuickMode)
+                case .needsAuthorization, .authorizationTimedOut: return (String(localized: "重新授权"), state.retrySpotifyQuickMode)
                 default: break
                 }
             }
@@ -329,10 +329,11 @@ extension AppState {
             }
             switch connection.status {
             case .idle: return (String(localized: "Spotify 未连接"), "link.badge.plus")
-            case .authorizing: return (String(localized: "正在授权 Spotify"), "hourglass")
+            case .authorizing: return (String(localized: "等待 Spotify 返回授权结果"), "hourglass")
             case .connecting: return (String(localized: "正在连接 Spotify"), "arrow.clockwise")
             case .reconnecting: return (String(localized: "Spotify 重连中"), "arrow.clockwise")
-            case .needsAuthorization: return (String(localized: "需要重新授权 Spotify"), "person.crop.circle.badge.exclamationmark")
+            case .authorizationTimedOut: return (String(localized: "等待 Spotify 授权回调超时"), "clock.badge.exclamationmark")
+            case .needsAuthorization: return (String(localized: "未取得 Spotify 授权"), "person.crop.circle.badge.exclamationmark")
             case .connected: break
             }
         case .spotifyWeb:
